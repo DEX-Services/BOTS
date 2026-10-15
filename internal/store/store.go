@@ -36,7 +36,9 @@ func New(ctx context.Context, uri string) (*Store, error) {
 	// (2026-10-06) — see Dex-Backend's internal/db/db.go for the full
 	// rebalanced split (backend 10, matching-engine 6, bots 4,
 	// prediction-service 4, 1 spare).
-	cfg.MaxConns = 4
+	cfg.MaxConns = 3
+	// Release idle connections quickly so they don't sit against the limit.
+	cfg.MaxConnIdleTime = 30 * time.Second
 	// Safe behind PgBouncer in transaction mode: cache statement
 	// descriptions client-side instead of server-side prepared statements
 	// (which a transaction-mode pooler can't pin to one backend connection).
