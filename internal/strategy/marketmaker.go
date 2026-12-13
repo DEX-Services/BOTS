@@ -211,6 +211,7 @@ func (m *marketMaker) Init(ctx context.Context, deps Deps) error {
 		m.state.QuoteHeld = quoteBal.Balance.String()
 		m.state.QuoteAtInit = quoteBal.Balance.String()
 	}
+	m.state.ExecutionEquity = true
 	m.state.InitDone = true
 	return nil
 }
@@ -237,7 +238,6 @@ func (m *marketMaker) OnTick(ctx context.Context, deps Deps) error {
 			slog.Warn("mm requote failed", "symbol", m.symbol, "error", err)
 		}
 	}
-	m.sampleEquity(mid)
 	return nil
 }
 
@@ -246,7 +246,15 @@ func (m *marketMaker) OnStop(ctx context.Context, deps Deps) error {
 }
 
 func (m *marketMaker) Snapshot() State { return *m.state }
-func (m *marketMaker) Restore(s State) { m.state = &s }
+func (m *marketMaker) Restore(s State) {
+	// Legacy versions sampled every market tick. Preserve all trading state
+	// while discarding that performance-only history on the first upgrade.
+	if !s.ExecutionEquity {
+		s.Equity = nil
+	}
+	s.ExecutionEquity = true
+	m.state = &s
+}
 
 // drifted reports whether the index has moved from the last quote mid by more
 // than requoteBps.
@@ -475,6 +483,7 @@ func (m *marketMaker) requoteWithSpread(ctx context.Context, deps Deps, mid deci
 		if delta.IsPositive() {
 			m.applyQuoteDelta(ref.Side, delta, price)
 			m.state.recordTrade(deps.MD.UpdatedAt)
+			m.sampleEquity(price)
 		}
 	}
 	m.state.OpenOrders = make(map[string]OrderRef, len(resp.Orders))
@@ -554,6 +563,7 @@ func (m *marketMaker) cancelAll(ctx context.Context, deps Deps) error {
 		if delta.IsPositive() {
 			m.applyQuoteDelta(ref.Side, delta, price)
 			m.state.recordTrade(deps.MD.UpdatedAt)
+			m.sampleEquity(price)
 		}
 	}
 	m.state.OpenOrders = map[string]OrderRef{}
@@ -597,6 +607,7 @@ func (m *marketMaker) detectFills(ctx context.Context, deps Deps) error {
 			if delta.IsPositive() {
 				m.applyQuoteDelta(r.Side, delta, price)
 				m.state.recordTrade(deps.MD.UpdatedAt)
+				m.sampleEquity(price)
 			}
 			m.state.OpenOrders[id] = r
 			continue
@@ -630,6 +641,7 @@ func (m *marketMaker) detectFills(ctx context.Context, deps Deps) error {
 		if delta.IsPositive() {
 			m.applyQuoteDelta(r.Side, delta, price)
 			m.state.recordTrade(deps.MD.UpdatedAt)
+			m.sampleEquity(price)
 		}
 		delete(m.state.OpenOrders, id)
 	}

@@ -69,18 +69,19 @@ type Strategy interface {
 // State is the persisted runtime state of a bot. Fields unused by a given
 // strategy stay zero/empty. Stored as JSONB in the bots table.
 type State struct {
-	OpenOrders    map[string]OrderRef `json:"openOrders"`
-	BaseHeld      string              `json:"baseHeld"`
-	QuoteCost     string              `json:"quoteCost"`
-	RealizedPnL   string              `json:"realizedPnl"`
-	MatchedTrades int                 `json:"matchedTrades"`
-	TradeTimes    []int64             `json:"tradeTimes"`
-	Equity        []EquityPoint        `json:"equity"`
-	LastBuyMs     int64               `json:"lastBuyMs"`
-	SlicesDone    int                 `json:"slicesDone"`
-	NextSliceMs   int64               `json:"nextSliceMs"`
-	AvgEntry      string              `json:"avgEntry"`
-	InitDone      bool                `json:"initDone"`
+	OpenOrders      map[string]OrderRef `json:"openOrders"`
+	BaseHeld        string              `json:"baseHeld"`
+	QuoteCost       string              `json:"quoteCost"`
+	RealizedPnL     string              `json:"realizedPnl"`
+	MatchedTrades   int                 `json:"matchedTrades"`
+	TradeTimes      []int64             `json:"tradeTimes"`
+	ExecutionEquity bool                `json:"executionEquity,omitempty"`
+	Equity          []EquityPoint       `json:"equity"`
+	LastBuyMs       int64               `json:"lastBuyMs"`
+	SlicesDone      int                 `json:"slicesDone"`
+	NextSliceMs     int64               `json:"nextSliceMs"`
+	AvgEntry        string              `json:"avgEntry"`
+	InitDone        bool                `json:"initDone"`
 	// QuoteHeld, BaseAtInit, and QuoteAtInit are market-maker-only: the desk's
 	// current quote-asset (e.g. USDT) balance, and the base/quote quantities
 	// snapshotted the moment the bot last started (Init). P/L for a
@@ -161,10 +162,10 @@ type EquityPoint struct {
 func newState() State {
 	return State{
 		OpenOrders:  map[string]OrderRef{},
-		BaseHeld:     "0",
-		QuoteCost:    "0",
-		RealizedPnL:  "0",
-		AvgEntry:     "0",
+		BaseHeld:    "0",
+		QuoteCost:   "0",
+		RealizedPnL: "0",
+		AvgEntry:    "0",
 	}
 }
 
