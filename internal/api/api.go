@@ -216,13 +216,13 @@ func (s *Server) handleIndexes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"indexes": items})
 }
 
+const indexStreamWriteTimeout = 5 * time.Second
+
 // handleIndexStream serves the same Redis-backed index snapshot as handleIndex
 // over Server-Sent Events: one "data:" frame per second (the price-fetcher's
 // publication cadence), for as long as the client keeps the connection open.
-// The frontend's useIndexPrice consumes this instead of re-GETting the REST
-// endpoint every second — the read happens once per second server-side no
-// matter how many tabs are watching, and each tab's marginal cost is one
-// buffered write.
+// The frontend's useIndexPrice consumes this instead of making a new REST
+// request every second.
 func (s *Server) handleIndexStream(w http.ResponseWriter, r *http.Request) {
 	// NOT upper-cased: same exact-ticker lookup as handleIndex (Live-Rates
 	// stock tickers keep their case-sensitive ".us" suffix in Redis keys).
@@ -231,8 +231,11 @@ func (s *Server) handleIndexStream(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "base required")
 		return
 	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
+	stream := http.NewResponseController(w)
+	// The server write timeout is an absolute request deadline, not an idle
+	// timeout. Keep it for ordinary routes; this indefinite SSE route needs
+	// a separate deadline for each write/flush so a slow client cannot linger.
+	if err := stream.SetWriteDeadline(time.Time{}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
@@ -255,11 +258,17 @@ func (s *Server) handleIndexStream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return true // encoding a flat map cannot fail in practice; keep the stream alive
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-			return false // client disconnected
+		if err := stream.SetWriteDeadline(time.Now().Add(indexStreamWriteTimeout)); err != nil {
+			return false
 		}
-		fl.Flush()
-		return true
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+			return false
+		}
+		if err := stream.Flush(); err != nil {
+			return false
+		}
+		// The idle interval and snapshot lookup are not client writes.
+		return stream.SetWriteDeadline(time.Time{}) == nil
 	}
 
 	// First frame immediately so the UI renders a price without waiting a
