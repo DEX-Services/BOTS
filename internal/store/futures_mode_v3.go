@@ -183,3 +183,78 @@ func (s *Store) BindFuturesModeOpeningGrantV1(ctx context.Context, id, owner, pl
 	}
 	return next, nil
 }
+
+// BindFuturesModeCancelGrantV1 is the separate local signed cancel grant
+// evidence CAS. Both original opening bytes and exact exit scope are
+// snapshotted before locking. It cannot authorize native cancellation.
+func (s *Store) BindFuturesModeCancelGrantV1(ctx context.Context, id, owner, planID string, revision int64, index int,
+	grant, signature, openingPlan, openingOutcome, exitPlan []byte, verifier futureslifecycle.CancelGrantVerifierV1,
+	fence futureslifecycle.CancelCurrentFenceV1) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	snapshot, err := futureslifecycle.SnapshotCancelGrantV1(grant, signature, openingPlan, openingOutcome, exitPlan)
+	if err != nil {
+		return zero, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if current == nil || current.PlanID != planID || current.Revision != revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, err := futureslifecycle.BindModeCancelGrantV1(b, *current, index, snapshot, verifier, fence, time.Now().UTC())
+	if err != nil {
+		return zero, err
+	}
+	if next.Revision != current.Revision {
+		if err := writeModeV3Journal(ctx, tx, b, next); err != nil {
+			return zero, err
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}
+
+// ObserveFuturesModeCancelReceiptV1 compares original bounded exit bytes
+// under the owner/revision CAS. It records only the shape digest; no raw
+// receipt or terminal stop/cleanup claim is published to bot state.
+func (s *Store) ObserveFuturesModeCancelReceiptV1(ctx context.Context, id, owner, planID string, revision int64, index int,
+	exitPlan, receipt []byte) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	snapshot, err := futureslifecycle.SnapshotCancelReceiptV1(exitPlan, receipt)
+	if err != nil {
+		return zero, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if current == nil || current.PlanID != planID || current.Revision != revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, err := futureslifecycle.ObserveModeCancelReceiptV1(b, *current, index, snapshot)
+	if err != nil {
+		return zero, err
+	}
+	if next.Revision != current.Revision {
+		if err := writeModeV3Journal(ctx, tx, b, next); err != nil {
+			return zero, err
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}

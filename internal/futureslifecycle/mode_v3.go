@@ -105,6 +105,11 @@ type ModeEntryV3 struct {
 	OpeningGrantSHA      string `json:"openingGrantSha,omitempty"`
 	OpeningGrantNonceSHA string `json:"openingGrantNonceSha,omitempty"`
 	OpeningGrantRefSHA   string `json:"openingGrantRefSha,omitempty"`
+	CancelGrantSHA       string `json:"cancelGrantSha,omitempty"`
+	CancelGrantNonceSHA  string `json:"cancelGrantNonceSha,omitempty"`
+	CancelGrantRefSHA    string `json:"cancelGrantRefSha,omitempty"`
+	NativeExitPlanSHA    string `json:"nativeExitPlanSha,omitempty"`
+	NativeExitReceiptSHA string `json:"nativeExitReceiptSha,omitempty"`
 }
 
 type ModeJournalV3 struct {
@@ -185,6 +190,23 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 			rev++
 		} else if e.OpeningGrantNonceSHA != "" || e.OpeningGrantRefSHA != "" {
 			return ErrConflict
+		}
+		if e.CancelGrantSHA != "" {
+			if e.OpeningGrantSHA == "" || e.NativeOutcomeSHA == "" || !validDigest(e.CancelGrantSHA) ||
+				!validDigest(e.CancelGrantNonceSHA) || !validDigest(e.CancelGrantRefSHA) || !validDigest(e.NativeExitPlanSHA) ||
+				nonces[e.CancelGrantNonceSHA] || grants[e.CancelGrantRefSHA] {
+				return ErrConflict
+			}
+			nonces[e.CancelGrantNonceSHA], grants[e.CancelGrantRefSHA] = true, true
+			rev++
+		} else if e.CancelGrantNonceSHA != "" || e.CancelGrantRefSHA != "" || e.NativeExitPlanSHA != "" {
+			return ErrConflict
+		}
+		if e.NativeExitReceiptSHA != "" {
+			if e.CancelGrantSHA == "" || !validDigest(e.NativeExitReceiptSHA) {
+				return ErrConflict
+			}
+			rev++
 		}
 	}
 	if rev != j.Revision {

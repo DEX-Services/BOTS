@@ -110,6 +110,41 @@ echo from the grant. No local positive status, dispatch or receipt
 promotion is authorized by the stored hashes. Native terminal cancellation
 is a separate producer contract and must not use this opening grant.
 
+## Separate signed terminal CANCEL grant V1
+
+The native CANCEL codec is the exact CANCEL-only subset of the dedicated
+backend exit plan and original JSONB receipt source at commit
+`ad1b94cd342c37a7f1ef6fe5c56fcfeee1b2293b`, file SHA-256
+`ddf08127c184ec8d67730c29f513f0c5f50b3254e84da036d5552759e0b59c0f`.
+It accepts neither whole/partial paired close nor V1. The cancel plan uses
+the native ordered JSON shape. The original receipt is matched to its
+exact plan, canceled order/version+1, remaining quantity and released
+risk+fee hold, with zero paired-close or trading effect fields. The raw
+PostgreSQL JSONB bytes are hashed as received, never reconstructed.
+
+The distinct bot cancel grant uses the domain
+`BITDX_FUTURES_V3_BOT_CANCEL_GRANT_V1\n` with exact canonical
+`CancelGrantV1` fields, separate independently admitted issuer/key pins
+and protocol role label `BOT_CANCEL_GRANT_ISSUER_V1`. It binds the exact
+bot, owner, immutable spec, original opening plan/intent/grant/outcome and
+canonical native exit plan/action/effect, independently observed current
+order version and remaining quantity/risk/fee, scope, current custody and
+policy via the exit plan, writer lease and current source/Book/checkpoint.
+The grant cannot predict a future receipt digest. The separately observed
+original receipt digest can be retained only after matching canonical exit
+plan/shape constraints. It is not proof of current native terminal state.
+
+The local serializable owner/revision CAS retains only bounded evidence
+digests. Opening and cancel grant nonce/reference hashes share one stable
+issuer uniqueness domain, preventing local reuse after key rotation or
+role change. Backend global nonce CAS and independent owner/exit approval
+are still mandatory. The final independently signed current exit recovery
+proof must prove the exact order terminal/absent and current post-state;
+it remains a separate native producer dependency. Open filled lots and
+other unresolved effects are not erased by canceling a resting remainder.
+No successful STOPPED state, deletion, compensation or retry of an
+unknown native action is available from these local shape observations.
+
 Only after that native authority and its independent readback are wired,
 reviewed and tested may the reducer permit a next order, mark RUNNING after
 all required initial orders have verified receipts, or mark STOPPED after
