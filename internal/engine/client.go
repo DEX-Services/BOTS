@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dex/bots/internal/models"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
@@ -76,6 +77,9 @@ func (c *Client) getEngineSecret() string {
 // comment). Returns an error if the engine secret is unset or the engine
 // rejects the change (e.g. a debit exceeding balance).
 func (c *Client) LedgerSync(ctx context.Context, account, market, asset, amount, direction string) error {
+	if err := models.RequireNativeFuturesBotAuthority(models.Market(market)); err != nil {
+		return err
+	}
 	secret := c.getEngineSecret()
 	if secret == "" {
 		return fmt.Errorf("engine secret not configured; cannot sync ledger")
@@ -234,6 +238,9 @@ func (c *Client) OptionChain(ctx context.Context, underlying string) ([]OptionCh
 
 // SubmitOrder places an order on the engine. price is ignored for MARKET.
 func (c *Client) SubmitOrder(ctx context.Context, account, symbol, market, side, orderType string, price, qty decimal.Decimal, leverage int, marginMode string) (OrderResponse, error) {
+	if err := models.RequireNativeFuturesBotAuthority(models.Market(market)); err != nil {
+		return OrderResponse{}, err
+	}
 	q := url.Values{}
 	q.Set("account", account)
 	q.Set("symbol", symbol)
@@ -258,6 +265,9 @@ func (c *Client) SubmitOrder(ctx context.Context, account, symbol, market, side,
 // ReplaceMarketMakerLadder atomically replaces an MM account's complete
 // passive ladder. All orders become visible together on the engine side.
 func (c *Client) ReplaceMarketMakerLadder(ctx context.Context, account, symbol, market string, reference decimal.Decimal, referenceTimestampMs int64, quotes []MarketMakerQuote) (MarketMakerReplaceResponse, error) {
+	if err := models.RequireNativeFuturesBotAuthority(models.Market(market)); err != nil {
+		return MarketMakerReplaceResponse{}, err
+	}
 	body, err := json.Marshal(map[string]any{
 		"account": account, "symbol": symbol, "market": market,
 		"referencePrice": reference.String(), "referenceTimestampMs": referenceTimestampMs,
@@ -283,6 +293,9 @@ func (c *Client) ClearMarketMakerLadder(ctx context.Context, account, symbol, ma
 
 // CancelOrder cancels a resting order.
 func (c *Client) CancelOrder(ctx context.Context, account, symbol, market, orderID string) (OrderResponse, error) {
+	if err := models.RequireNativeFuturesBotAuthority(models.Market(market)); err != nil {
+		return OrderResponse{}, err
+	}
 	q := url.Values{}
 	q.Set("account", account)
 	q.Set("symbol", symbol)

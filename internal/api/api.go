@@ -420,6 +420,12 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "not your bot")
 		return
 	}
+	if err := models.RequireNativeFuturesBotAuthority(bot.Market); err != nil {
+		// Retain the bot's durable evidence until the native cancellation and
+		// release protocol proves it is safe to remove.
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	_ = s.manager.Stop(r.Context(), id) // cancel orders + stop worker if running
 	if err := s.store.Delete(r.Context(), id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to delete bot")

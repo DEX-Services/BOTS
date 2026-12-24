@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/dex/bots/internal/models"
+)
 
 // TestErrorIsRetryable covers the distinction StartAll depends on.
 //
@@ -13,6 +17,11 @@ import "testing"
 // dark until an admin re-enabled each one by hand, long after the condition
 // that stopped them had passed.
 func TestErrorIsRetryable(t *testing.T) {
+	t.Run("native Futures authority hold is not retryable", func(t *testing.T) {
+		if errorIsRetryable(models.ErrNativeFuturesBotRequired.Error()) {
+			t.Fatal("native hold must not trigger legacy resume")
+		}
+	})
 	t.Run("tick-error halt is retryable", func(t *testing.T) {
 		msg := tickErrorHaltPrefix + "engine 404 Not Found: no mark price for underlying"
 		if !errorIsRetryable(msg) {

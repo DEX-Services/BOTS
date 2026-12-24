@@ -62,6 +62,9 @@ func walletFor(base string, market models.Market) string {
 // admin funds both legs with Deposit(asset="base") / Deposit(asset="quote")
 // and starts it with SetEnabled.
 func (s *Service) Create(ctx context.Context, base string, market models.Market, symbol string, cfg map[string]string) (*models.MarketMaker, error) {
+	if err := models.RequireNativeFuturesBotAuthority(market); err != nil {
+		return nil, err
+	}
 	base = strings.TrimSpace(base)
 	if base == "" {
 		return nil, fmt.Errorf("base is required")
@@ -236,6 +239,9 @@ func (s *Service) Deposit(ctx context.Context, deskID, leg string, amount decima
 	if err != nil {
 		return nil, err
 	}
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
+		return nil, err
+	}
 	if !amount.IsPositive() {
 		return nil, fmt.Errorf("amount must be positive")
 	}
@@ -280,6 +286,9 @@ func (s *Service) Deposit(ctx context.Context, deskID, leg string, amount decima
 func (s *Service) Withdraw(ctx context.Context, deskID, leg string, amount decimal.Decimal, adminID, note string) (*models.MarketMaker, error) {
 	desk, err := s.store.GetMM(ctx, deskID)
 	if err != nil {
+		return nil, err
+	}
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
 		return nil, err
 	}
 	if !amount.IsPositive() {
@@ -334,6 +343,9 @@ func (s *Service) SetEnabled(ctx context.Context, deskID string, enabled bool) e
 	if err != nil {
 		return err
 	}
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
+		return err
+	}
 	if enabled {
 		// A desk may be enabled after funding without a process restart.
 		// Reconcile the engine ledger against whatever base/quote it was
@@ -361,6 +373,9 @@ func (s *Service) SetEnabled(ctx context.Context, deskID string, enabled bool) e
 func (s *Service) Delete(ctx context.Context, deskID string) error {
 	desk, err := s.store.GetMM(ctx, deskID)
 	if err != nil {
+		return err
+	}
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
 		return err
 	}
 	if s.manager.IsRunning(desk.BotID) {
@@ -413,6 +428,9 @@ func (s *Service) SetAllEnabled(ctx context.Context, enabled bool) error {
 func (s *Service) UpdateConfig(ctx context.Context, deskID string, config map[string]string) (*models.MarketMaker, error) {
 	desk, err := s.store.GetMM(ctx, deskID)
 	if err != nil {
+		return nil, err
+	}
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
 		return nil, err
 	}
 	bot, err := s.store.Get(ctx, desk.BotID)
@@ -495,6 +513,12 @@ func (s *Service) Recredit(ctx context.Context) error {
 		return err
 	}
 	for i := range desks {
+		if models.RequireNativeFuturesBotAuthority(desks[i].Market) != nil {
+			// Do not release pooled locks or resync balances for held Futures
+			// desks on boot. Independent native recovery is required.
+			slog.Warn("startup: Futures desk recredit held pending native authority", "desk", desks[i].ID)
+			continue
+		}
 		if err := s.recreditDesk(ctx, &desks[i]); err != nil {
 			return err
 		}
@@ -515,6 +539,9 @@ func (s *Service) Recredit(ctx context.Context) error {
 // correct: process boot, where every desk's locks need releasing at once
 // after a matching-engine restart wiped its in-memory reservations.
 func (s *Service) recreditDesk(ctx context.Context, desk *models.MarketMaker) error {
+	if err := models.RequireNativeFuturesBotAuthority(desk.Market); err != nil {
+		return err
+	}
 	quoteAsset := collateralAsset(desk.Market)
 	// A desk can outlive its users row: the DB may have been restored/cleared
 	// (see Dex-Backend's clear-chain-data, recover-db.sh), or a cleanup pass

@@ -231,6 +231,24 @@ func (s *Store) UpdateStatus(ctx context.Context, id string, status models.Statu
 	return err
 }
 
+// MarkFuturesHeld persists a non-running hold without modifying strategy state,
+// order references, stats, timestamps of prior starts/stops or wallet data.
+// Bind the update to the exact loaded owner + market and refuse a changed row.
+func (s *Store) MarkFuturesHeld(ctx context.Context, bot *models.Bot) error {
+	if bot == nil || models.RequireNativeFuturesBotAuthority(bot.Market) == nil {
+		return fmt.Errorf("invalid Futures hold")
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE bots SET status='error', error=$4, updated_at=now()
+WHERE id=$1 AND user_id=$2 AND market=$3`, bot.ID, bot.UserID, string(bot.Market), models.ErrNativeFuturesBotRequired.Error())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("Futures hold row identity changed")
+	}
+	return nil
+}
+
 // MarkRunning sets status=running and stamps started_at.
 func (s *Store) MarkRunning(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE bots SET status='running', error='', started_at=now(), updated_at=now() WHERE id=$1`, id)

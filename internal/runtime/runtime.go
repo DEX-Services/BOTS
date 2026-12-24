@@ -7,6 +7,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -55,7 +56,7 @@ const (
 type Manager struct {
 	engine *engine.Client
 	hub    *marketdata.Hub
-	store  *store.Store
+	store  runtimeStore
 	// index reads the shared index price for market-maker bots. May be nil
 	// when no Redis is configured; strategies that need it get a zero snapshot.
 	index   *index.Reader
@@ -64,6 +65,20 @@ type Manager struct {
 	// starting holds bot IDs mid-Start so concurrent Start calls for the same
 	// bot cannot both pass the duplicate check while store I/O is in flight.
 	starting map[string]struct{}
+}
+
+// runtimeStore abstracts only the operations the manager already performs.
+// It permits synthetic entrypoint tests without a DB, wallet or engine.
+type runtimeStore interface {
+	Get(context.Context, string) (*models.Bot, error)
+	ListRunning(context.Context) ([]models.Bot, error)
+	EnabledDesks(context.Context) ([]store.EnabledDesk, error)
+	UpdateStatus(context.Context, string, models.Status, string) error
+	MarkFuturesHeld(context.Context, *models.Bot) error
+	LookupSymbol(context.Context, string, string) (store.SymbolSpec, error)
+	MarkRunning(context.Context, string) error
+	MarkStopped(context.Context, string) error
+	SaveState(context.Context, string, any, models.Stats) error
 }
 
 // NewManager builds a manager. idx may be nil (index-dependent strategies then
@@ -146,6 +161,11 @@ func (m *Manager) StartAll(ctx context.Context) {
 		if err := m.Start(ctx, id); err != nil {
 			failed++
 			slog.Warn("startup: resume bot failed", "id", id, "error", err)
+			if errors.Is(err, models.ErrNativeFuturesBotRequired) {
+				// Start has persisted the hold (or reported that it could not).
+				// Never convert it to a retryable legacy resume error.
+				continue
+			}
 			// A bot that was running before the restart and could not be
 			// resumed must not keep claiming status=running. Start only
 			// updates the row for a few specific failures (an invalid config,
@@ -182,12 +202,24 @@ func errorIsRetryable(errMsg string) bool {
 // exactly one proceeds, the rest return immediately.
 func (m *Manager) Start(ctx context.Context, botID string) error {
 	m.mu.Lock()
-	if _, ok := m.workers[botID]; ok {
+	if w, ok := m.workers[botID]; ok {
 		m.mu.Unlock()
+		if err := models.RequireNativeFuturesBotAuthority(w.bot.Market); err != nil {
+			return m.holdFutures(ctx, w.bot, err)
+		}
 		return nil // already running
 	}
 	if _, ok := m.starting[botID]; ok {
 		m.mu.Unlock()
+		// A duplicate may overlap an unresolved Futures hold. Do not return
+		// successful running until its market is known to permit this path.
+		bot, err := m.store.Get(ctx, botID)
+		if err != nil {
+			return err
+		}
+		if err := models.RequireNativeFuturesBotAuthority(bot.Market); err != nil {
+			return m.holdFutures(ctx, bot, err)
+		}
 		return nil // another Start is already in flight
 	}
 	m.starting[botID] = struct{}{}
@@ -201,6 +233,9 @@ func (m *Manager) Start(ctx context.Context, botID string) error {
 	bot, err := m.store.Get(ctx, botID)
 	if err != nil {
 		return err
+	}
+	if err := models.RequireNativeFuturesBotAuthority(bot.Market); err != nil {
+		return m.holdFutures(ctx, bot, err)
 	}
 	strat, err := strategy.Build(bot)
 	if err != nil {
@@ -285,6 +320,16 @@ func (m *Manager) Start(ctx context.Context, botID string) error {
 	return nil
 }
 
+// holdFutures changes only bot lifecycle metadata. The persisted strategy
+// state/order references are retained; it does not assert any order was
+// cancelled, reservation released, wallet changed, or native worker started.
+func (m *Manager) holdFutures(ctx context.Context, bot *models.Bot, hold error) error {
+	if err := m.store.MarkFuturesHeld(ctx, bot); err != nil {
+		return fmt.Errorf("%w (unable to persist hold)", hold)
+	}
+	return hold
+}
+
 // marketDataWarmup bounds how long Start waits for a freshly-subscribed symbol
 // feed to publish its first snapshot. The hub polls the engine on its own
 // interval, so this only needs to cover one poll plus the engine round trip;
@@ -318,10 +363,23 @@ func (m *Manager) Stop(ctx context.Context, botID string) error {
 	m.mu.Lock()
 	w, ok := m.workers[botID]
 	if ok {
+		if err := models.RequireNativeFuturesBotAuthority(w.bot.Market); err != nil {
+			m.mu.Unlock()
+			return m.holdFutures(ctx, w.bot, err)
+		}
 		delete(m.workers, botID) // claim teardown while holding the lock
 	}
 	m.mu.Unlock()
 	if !ok {
+		bot, err := m.store.Get(ctx, botID)
+		if err != nil {
+			return err
+		}
+		// The legacy cancel/order ID does not prove the exact authoritative
+		// version or release receipt. Preserve state and refuse a false stop.
+		if err := models.RequireNativeFuturesBotAuthority(bot.Market); err != nil {
+			return m.holdFutures(ctx, bot, err)
+		}
 		// No live worker — but that does NOT mean there is nothing on the
 		// exchange. A bot whose process was killed mid-run, or whose resume
 		// failed, still has every order it placed resting on the engine with
@@ -331,7 +389,7 @@ func (m *Manager) Stop(ctx context.Context, botID string) error {
 		// no remaining way for the user to get that money back — confirmed
 		// live: after a kill -9, stop returned 200 and the account's reserved
 		// balance did not move at all.
-		m.cancelPersistedOrders(ctx, botID)
+		m.cancelPersistedOrders(ctx, bot)
 		return m.store.MarkStopped(ctx, botID)
 	}
 	close(w.stopCh)
@@ -347,11 +405,11 @@ func (m *Manager) Stop(ctx context.Context, botID string) error {
 // gone — filled, cancelled, or lost to an engine restart — simply errors
 // harmlessly here. Failures are logged, never returned, so the caller still
 // marks the bot stopped rather than leaving it stuck as running.
-func (m *Manager) cancelPersistedOrders(ctx context.Context, botID string) {
-	bot, err := m.store.Get(ctx, botID)
-	if err != nil || len(bot.State) == 0 {
+func (m *Manager) cancelPersistedOrders(ctx context.Context, bot *models.Bot) {
+	if len(bot.State) == 0 {
 		return
 	}
+	botID := bot.ID
 	raw, err := json.Marshal(bot.State)
 	if err != nil {
 		return
