@@ -54,7 +54,32 @@ legacy engine endpoints. The current intent model covers only the existing
 held LIMIT_GTC opening shape for the exact nine ordinary stock contracts,
 with the existing transport's leverage bound (not economic approval). BI2X
 requires its separately reviewed authority. Additional V3 modes require the reviewed
-canonical counterpart wire and do not follow from this journal.
+canonical counterpart wire and do not follow from the held GTC journal.
+
+## Separate V3 mode journal and exact shared wire
+
+The existing reviewed V3 codec is copied byte-for-byte from backend commit
+`1e4b155dccf9ec43ec6d1872342dca9a755c476e`; its source SHA-256 is
+`dabdd8182db00e449d6e3c38d444e43372c170e9886a5c160e69eff3360aa45c`.
+It matches matcher commit `962772d0157b32934ffef3d04e77794de94dec46`
+except the package declaration. The original synthetic wire tests are
+retained unchanged. A separate V3 plan namespace and JSON state key binds
+the exact supported IOC/FOK/Market/post-only isolated ordinary mode
+economic request by digest. It does not reinterpret the previous ordinary
+GTC journal or admit Cross/plain-GTC/BI2X modes by inference.
+
+The new local owner/revision CAS methods prepare deterministic client and
+order IDs, then compare canonical producer plan/intent and outcome bytes
+against their immutable request and original shared wire receipt checks.
+Only shape-correlation digests are retained; raw private plans, lot/custody
+data, approval or receipt bytes are not stored in the existing public-facing
+bot state. Exact replay is unchanged; any conflicting original plan,
+intent or outcome refuses. Shape alone does not authenticate the producer,
+bot scope, current writer, actual wallet commit or terminal order version.
+There is no sending or success transition. No endpoint or role names are
+invented: the dedicated independently approved native bot admission,
+original commit readback and separately authorized terminal cancellation
+proof are still required before positive mounted orchestration.
 
 Only after that native authority and its independent readback are wired,
 reviewed and tested may the reducer permit a next order, mark RUNNING after

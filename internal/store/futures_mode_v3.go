@@ -1,0 +1,145 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"github.com/dex/bots/internal/futureslifecycle"
+	"github.com/dex/bots/internal/models"
+	"github.com/jackc/pgx/v5"
+)
+
+// Existing held GTC and V3 mode journals have mutually exclusive state keys
+// and immutable ID namespaces. No old or existing journal is converted.
+func readModeV3Journal(ctx context.Context, tx pgx.Tx, id, owner string) (*models.Bot, *futureslifecycle.ModeJournalV3, error) {
+	b := &models.Bot{}
+	var market, status string
+	var config, state []byte
+	err := tx.QueryRow(ctx, `SELECT id,user_id,market,symbol,strategy,investment,config,state,status,error,started_at,stopped_at
+FROM bots WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, owner).Scan(
+		&b.ID, &b.UserID, &market, &b.Symbol, &b.Strategy, &b.Investment, &config, &state, &status, &b.Error, &b.StartedAt, &b.StoppedAt)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.Market, b.Status = models.Market(market), models.Status(status)
+	if b.Market != models.Futures || (b.Status != models.StatusDraft && b.Status != models.StatusError) ||
+		json.Unmarshal(config, &b.Config) != nil || b.Config == nil {
+		return nil, nil, futureslifecycle.ErrConflict
+	}
+	var data map[string]json.RawMessage
+	if json.Unmarshal(state, &data) != nil || data == nil {
+		return nil, nil, futureslifecycle.ErrConflict
+	}
+	if len(data) == 0 {
+		if !freshFuturesDraft(b) {
+			return nil, nil, futureslifecycle.ErrConflict
+		}
+		return b, nil, nil
+	}
+	raw, ok := data[futureslifecycle.ModeV3StateKey]
+	if !ok || len(data) != 1 || b.Status != models.StatusError {
+		return nil, nil, futureslifecycle.ErrConflict
+	}
+	var j futureslifecycle.ModeJournalV3
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&j) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || j.Validate(b) != nil {
+		return nil, nil, futureslifecycle.ErrConflict
+	}
+	return b, &j, nil
+}
+
+func writeModeV3Journal(ctx context.Context, tx pgx.Tx, b *models.Bot, j futureslifecycle.ModeJournalV3) error {
+	if j.Validate(b) != nil {
+		return futureslifecycle.ErrConflict
+	}
+	raw, err := json.Marshal(map[string]any{futureslifecycle.ModeV3StateKey: j})
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(ctx, `UPDATE bots SET state=$4,status='error',error=$5,updated_at=now()
+WHERE id=$1 AND user_id=$2 AND market='FUTURES' AND status=$3`,
+		b.ID, b.UserID, string(b.Status), raw, models.ErrNativeFuturesBotRequired.Error())
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() != 1 {
+		return futureslifecycle.ErrConflict
+	}
+	return nil
+}
+
+// PrepareFuturesModeV3 is a local proposed intent identity and owner-bound
+// durable CAS. No endpoint or worker mounts it. Exact retry of the same
+// immutable plan returns its existing journal. No authorization is returned.
+func (s *Store) PrepareFuturesModeV3(ctx context.Context, id, owner, specSHA, release string, epoch int64, specs []futureslifecycle.ModeSpecV3) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if specSHA != futureslifecycle.SpecDigest(b) {
+		return zero, futureslifecycle.ErrConflict
+	}
+	proposed, err := futureslifecycle.NewModeJournalV3(b, release, epoch, specs)
+	if err != nil {
+		return zero, err
+	}
+	if current != nil {
+		if current.PlanID != proposed.PlanID {
+			return zero, futureslifecycle.ErrConflict
+		}
+		proposed = *current
+	} else if err := writeModeV3Journal(ctx, tx, b, proposed); err != nil {
+		return zero, err
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return proposed, nil
+}
+
+// ObserveFuturesModeV3 preserves only exact canonical wire shape hashes.
+// The original protected receipt bytes remain under native authority,
+// never the public-facing bot state. The independently verified native
+// issuer/readback gate is not implemented and no positive state is possible.
+func (s *Store) ObserveFuturesModeV3(ctx context.Context, id, owner, planID string, revision int64, index int, planBytes, outcomeBytes []byte) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	snapshot, err := futureslifecycle.SnapshotModeEvidenceV3(planBytes, outcomeBytes)
+	if err != nil {
+		return zero, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if current == nil || current.PlanID != planID || current.Revision != revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, err := futureslifecycle.ObserveModeV3Snapshot(b, *current, index, snapshot)
+	if err != nil {
+		return zero, err
+	}
+	if next.Revision != current.Revision {
+		if err := writeModeV3Journal(ctx, tx, b, next); err != nil {
+			return zero, err
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}
