@@ -99,9 +99,12 @@ type ModeEntryV3 struct {
 	// Shape-only SHA values are local correlation evidence. Bot state is
 	// projected by existing API routes: never store raw private plan,
 	// receipt, custody, lot, grant, signer or wallet fields in this journal.
-	IntentSHA        string `json:"intentSha,omitempty"`
-	NativePlanSHA    string `json:"nativePlanSha,omitempty"`
-	NativeOutcomeSHA string `json:"nativeOutcomeSha,omitempty"`
+	IntentSHA            string `json:"intentSha,omitempty"`
+	NativePlanSHA        string `json:"nativePlanSha,omitempty"`
+	NativeOutcomeSHA     string `json:"nativeOutcomeSha,omitempty"`
+	OpeningGrantSHA      string `json:"openingGrantSha,omitempty"`
+	OpeningGrantNonceSHA string `json:"openingGrantNonceSha,omitempty"`
+	OpeningGrantRefSHA   string `json:"openingGrantRefSha,omitempty"`
 }
 
 type ModeJournalV3 struct {
@@ -153,6 +156,7 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 		return ErrConflict
 	}
 	rev := int64(1)
+	nonces, grants := map[string]bool{}, map[string]bool{}
 	for n, e := range j.Entries {
 		if !validDigest(p.RequestSHA[n]) || e.ClientID != modeClientID(j.PlanID, n) ||
 			e.OrderID != futuresv2wire.OwnerModeOrderIDV3(p.Symbol, p.ReleaseRef, p.Owner, e.ClientID) {
@@ -171,6 +175,16 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 				return ErrConflict
 			}
 			rev++
+		}
+		if e.OpeningGrantSHA != "" {
+			if e.NativePlanSHA == "" || !validDigest(e.OpeningGrantSHA) || !validDigest(e.OpeningGrantNonceSHA) ||
+				!validDigest(e.OpeningGrantRefSHA) || nonces[e.OpeningGrantNonceSHA] || grants[e.OpeningGrantRefSHA] {
+				return ErrConflict
+			}
+			nonces[e.OpeningGrantNonceSHA], grants[e.OpeningGrantRefSHA] = true, true
+			rev++
+		} else if e.OpeningGrantNonceSHA != "" || e.OpeningGrantRefSHA != "" {
+			return ErrConflict
 		}
 	}
 	if rev != j.Revision {

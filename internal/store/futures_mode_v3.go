@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/dex/bots/internal/futureslifecycle"
 	"github.com/dex/bots/internal/models"
@@ -130,6 +131,45 @@ func (s *Store) ObserveFuturesModeV3(ctx context.Context, id, owner, planID stri
 		return zero, futureslifecycle.ErrConflict
 	}
 	next, err := futureslifecycle.ObserveModeV3Snapshot(b, *current, index, snapshot)
+	if err != nil {
+		return zero, err
+	}
+	if next.Revision != current.Revision {
+		if err := writeModeV3Journal(ctx, tx, b, next); err != nil {
+			return zero, err
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}
+
+// BindFuturesModeOpeningGrantV1 records the signed additional bot-grant
+// evidence under the same owner/revision CAS. It is not the global native
+// nonce consumption, actual writer fence or wallet effect; no caller mounts
+// it until those separate native roles and current proof are implemented.
+func (s *Store) BindFuturesModeOpeningGrantV1(ctx context.Context, id, owner, planID string, revision int64, index int,
+	grantBytes, signature, planBytes []byte, verifier futureslifecycle.OpeningGrantVerifierV1,
+	fence futureslifecycle.OpeningCurrentFenceV1) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	snapshot, err := futureslifecycle.SnapshotOpeningGrantV1(grantBytes, signature, planBytes)
+	if err != nil {
+		return zero, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if current == nil || current.PlanID != planID || current.Revision != revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, err := futureslifecycle.BindModeOpeningGrantV1(b, *current, index, snapshot, verifier, fence, time.Now().UTC())
 	if err != nil {
 		return zero, err
 	}

@@ -81,6 +81,35 @@ invented: the dedicated independently approved native bot admission,
 original commit readback and separately authorized terminal cancellation
 proof are still required before positive mounted orchestration.
 
+## Additional signed opening bot grant V1
+
+The backend and matcher owners agreed a separate opening grant wrapper
+around the exact canonical V3 plan, not a substitute for independently
+approved owner/maker/policy/custody/current source proofs. Version 1 uses
+the exact ordered canonical `OpeningGrantV1` JSON fields and a detached
+Ed25519 signature over domain `BITDX_FUTURES_V3_BOT_GRANT_V1\n` followed
+by those original bytes. The expected bot issuer/key reference and public
+key are independently configured pins; the fixed protocol role label
+`BOT_GRANT_ISSUER_V1` and a distinct key are not proof of deployed role
+independence. No actual key or issuer is supplied by bots.
+
+The verifier binds the exact local bot owner/spec/plan/client/order, exact
+canonical V3 intent and plan digests (which bind mode, policy, custody and
+lot), release/epoch and pre-source/Book/checkpoint identity, writer
+generation and separately observed current writer lease digest, grant
+reference/nonce and validity. Input is bounded and snapshotted before the
+local serializable revision CAS under the exact owner. It records grant
+and nonce/reference evidence hashes only; exact authorized evidence
+replay while current is unchanged, conflicting local reuse refuses. Native
+backend single-use grant/nonce CAS remains mandatory across bot plans.
+
+This additional signature check is compiled source, not an issuer or
+mounted native order client. The verifier's current fence input must be
+provided by an independently authenticated real native proof, not an
+echo from the grant. No local positive status, dispatch or receipt
+promotion is authorized by the stored hashes. Native terminal cancellation
+is a separate producer contract and must not use this opening grant.
+
 Only after that native authority and its independent readback are wired,
 reviewed and tested may the reducer permit a next order, mark RUNNING after
 all required initial orders have verified receipts, or mark STOPPED after
