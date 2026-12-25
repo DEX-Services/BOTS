@@ -357,6 +357,18 @@ local slots, missing effects or a known-roster proof alone cannot prove
 the absence of extra native or legacy obligations. The distinct
 native root-wide coverage and independently admitted worker TERMINAL
 fence must also verify before any positive status or cleanup.
+The current-release root coverage adapter mirrors the committed native
+root verifier exactly and obtains the complete local expected lineage
+from the durable drain journal. It requires independently admitted root
+and batch scopes, a distinct configured root signer, exact ordered
+native terminal coverage of all qualifying grants (including otherwise
+unaccounted prior specifications and unconsumed grants as refusal), and
+the same current source/Book head and local revision. A separately
+verified worker TERMINAL permit binds that exact positive aggregate.
+These are current-release evidence components, not an assertion that
+older-release, legacy or otherwise independent obligations are absent.
+The separately authoritative prior-scope inventory and actual worker
+fencing are not provisioned; no dynamic STOPPED or deletion follows.
 The source is executable with a genuinely admitted provider, not an
 approval issuer or a fallback to legacy Grid/DCA/TWAP/Market Maker.
 No new live role/key, DB/DDL, real worker, market query/order, funds,
