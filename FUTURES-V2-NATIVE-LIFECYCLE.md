@@ -260,3 +260,69 @@ identity and actual signers must be supplied and independently
 verified. Existing production Start/StartAll/Stop remain held by
 default, and no real role, balance, network request, worker, database
 transaction or native order has been executed in source tests.
+
+## Protected dynamic intent planning and replenishment (unmounted)
+
+The separate `nativeFuturesDynamicStrategyV1` owner journal does not
+convert or erase a prior fixed-plan, GTC or historical bot state. Each
+immutable cycle binds the root bot/spec/release, deterministic strategy
+trigger, current signed market evidence, exact proposed quantities and
+levels, immutable minimum verified market/terminal expiry, and a new
+canonical child V3 plan/order namespace. The child
+uses the same concrete native coordinator, owner revision CAS, signed
+bot grants, independent native receipts and positive consumption readback.
+Actual maker terminal trigger history and grant nonce/ref hashes remain
+append-only across cycles; a repeated terminal order cannot generate
+another child. Storage bounds fail held rather than evicting evidence.
+
+The implemented formulas mirror existing source: Grid splits quote
+investment by grid count then divides by level price and floors to lot;
+DCA uses amount/mid, first immediate and next interval after actual
+complete decision; TWAP divides total base quantity by slice count,
+floors each slice to lot and uses the existing duration/slices schedule.
+No extra leverage multiplier, rates, fee funding, budget cap or
+invented remainder is introduced. Engine fixed raw scale is 1e8.
+Off-tick/fractional levels, unknown lot/price/current bounds and
+partial/uncertain IOC effects fail held. TWAP does not infer an omitted
+fill or increase a later slice to compensate.
+
+A separately configured market observer signs exact bot/strategy/
+worker/current writer checkpoint identity, actual lot/tick/quantity/
+price bounds and approved mode. Only explicit ISOLATED stock scope,
+independently approved noncrossing post-only GTC Grid and bounded
+MARKET IOC DCA/TWAP are proposed by this source. The previous generic
+GTC is not silently converted, Cross/BI2X/nonzero fee routes are not
+assumed, and an opposite Grid opening requires explicit approval of
+that native opening behavior. Grid replenishment requires the exact
+original committed resting order and complete independently signed
+maker fill receipts with contiguous actual order versions, remaining
+quantity and unique effects; a full quantity terminal and signed
+current complete Book absence are both required. A terminal partial,
+cancel, absent public order or unknown effect never creates a flip.
+
+The protected dynamic worker source claims an independently fenced
+worker generation, persists a candidate child before any dispatch,
+requests exact admitted native plan/grant material from the typed
+producer, and executes only through the existing guarded native client.
+Every first opening claim and send must occur before its immutable
+market/terminal expiry; a stale unsent slot holds rather than being
+silently re-planned. Actual original reconciliation and drain remain
+available after planning expiry.
+An existing dispatch is never sent again. A positive separately
+signed global consumption read can reconcile a lost acknowledgement;
+new child-plan-specific reader approval must come from the independent
+worker authority, not be inferred from the recovery response. A
+durable stop-only claim/drain forbids all future opening cycles and
+can perform exact native CANCEL for known remaining orders, preserving
+all original fills and lots.
+
+The native strategy plan/current-market/worker admission issuer and
+complete maker-order terminal roster provider are not committed or
+mounted by the backend; these are explicit typed provider dependencies,
+not existing public routes. No dynamic RUNNING or STOPPED assertion
+is made by planning or the bounded drain; complete dynamic terminal
+aggregate and actual live worker/role provisioning remain separate.
+The source is executable with a genuinely admitted provider, not an
+approval issuer or a fallback to legacy Grid/DCA/TWAP/Market Maker.
+No new live role/key, DB/DDL, real worker, market query/order, funds,
+production operation or deployment was performed.

@@ -91,6 +91,9 @@ type ModePlanV3 struct {
 	ReleaseRef   string   `json:"releaseRef"`
 	ReleaseEpoch int64    `json:"releaseEpoch"`
 	RequestSHA   []string `json:"requestSha"`
+	// Optional deterministic binding for a distinct append-only strategy
+	// cycle. Fixed initial-plan identities remain byte-identical.
+	DynamicCycleSHA string `json:"dynamicCycleSha,omitempty"`
 }
 
 type ModeEntryV3 struct {
@@ -166,6 +169,7 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 	if b == nil || b.Market != models.Futures || p.Version != 3 || p.BotID != b.ID || p.Owner != b.UserID || p.Symbol != b.Symbol ||
 		!identifier(p.BotID) || !identifier(p.Owner) || !ordinaryStockSymbol(p.Symbol) || !identifier(p.ReleaseRef) ||
 		p.ReleaseEpoch < 1 || p.SpecSHA != SpecDigest(b) || !validDigest(p.SpecSHA) || j.PlanID != modePlanID(p) ||
+		(p.DynamicCycleSHA != "" && !validDigest(p.DynamicCycleSHA)) ||
 		len(p.RequestSHA) == 0 || len(p.RequestSHA) > maxOrders || len(j.Entries) != len(p.RequestSHA) {
 		return ErrConflict
 	}
