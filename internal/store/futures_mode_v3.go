@@ -26,7 +26,8 @@ FROM bots WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, owner).Scan(
 		return nil, nil, err
 	}
 	b.Market, b.Status = models.Market(market), models.Status(status)
-	if b.Market != models.Futures || (b.Status != models.StatusDraft && b.Status != models.StatusError) ||
+	if b.Market != models.Futures || (b.Status != models.StatusDraft && b.Status != models.StatusError &&
+		b.Status != models.StatusRunning && b.Status != models.StatusStopped) ||
 		json.Unmarshal(config, &b.Config) != nil || b.Config == nil {
 		return nil, nil, futureslifecycle.ErrConflict
 	}
@@ -41,20 +42,20 @@ FROM bots WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, owner).Scan(
 		return b, nil, nil
 	}
 	raw, ok := data[futureslifecycle.ModeV3StateKey]
-	if !ok || len(data) != 1 || b.Status != models.StatusError {
+	if !ok || len(data) != 1 {
 		return nil, nil, futureslifecycle.ErrConflict
 	}
 	var j futureslifecycle.ModeJournalV3
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&j) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || j.Validate(b) != nil {
+	if dec.Decode(&j) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || j.Validate(b) != nil || !futureslifecycle.WorkerStatusCompatibleV1(j, b.Status) {
 		return nil, nil, futureslifecycle.ErrConflict
 	}
 	return b, &j, nil
 }
 
 func writeModeV3Journal(ctx context.Context, tx pgx.Tx, b *models.Bot, j futureslifecycle.ModeJournalV3) error {
-	if j.Validate(b) != nil {
+	if j.Validate(b) != nil || b.Status == models.StatusStopped {
 		return futureslifecycle.ErrConflict
 	}
 	raw, err := json.Marshal(map[string]any{futureslifecycle.ModeV3StateKey: j})
@@ -277,7 +278,7 @@ func (s *Store) transitionFuturesNativeV3(ctx context.Context, id, owner, planID
 	if err != nil {
 		return zero, err
 	}
-	if current == nil || current.PlanID != planID || current.Revision != revision {
+	if current == nil || current.PlanID != planID || current.Revision != revision || b.Status != models.StatusError {
 		return zero, futureslifecycle.ErrConflict
 	}
 	next, err := transition(b, *current)
@@ -313,3 +314,94 @@ func (s *Store) RecordFuturesNativeRecoveryV3(ctx context.Context, id, owner, pl
 
 var _ futureslifecycle.NativeModeStoreV3 = (*Store)(nil)
 var _ futureslifecycle.NativeRecoveryStoreV3 = (*Store)(nil)
+
+func (s *Store) RecordFuturesNativeConsumptionV1(ctx context.Context, id, owner, planID string, revision int64, index int, r futureslifecycle.NativeConsumptionEvidenceV1) (futureslifecycle.ModeJournalV3, error) {
+	return s.transitionFuturesNativeV3(ctx, id, owner, planID, revision, func(b *models.Bot, j futureslifecycle.ModeJournalV3) (futureslifecycle.ModeJournalV3, error) {
+		return futureslifecycle.RecordNativeConsumptionV1(b, j, index, r, time.Now().UTC())
+	})
+}
+
+var _ futureslifecycle.NativeConsumptionStoreV1 = (*Store)(nil)
+
+// Protected worker read is exact owner/plan metadata, not an assertion of
+// live native effect or worker ownership. The supervisor must independently
+// verify its actual current signed admission and readiness evidence.
+func (s *Store) ReadFuturesWorkerV1(ctx context.Context, id, owner string) (futureslifecycle.ModeJournalV3, models.Status, error) {
+	var zero futureslifecycle.ModeJournalV3
+	if ctx == nil || ctx.Err() != nil {
+		return zero, models.StatusError, futureslifecycle.ErrConflict
+	}
+	tx, e := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if e != nil {
+		return zero, models.StatusError, e
+	}
+	defer tx.Rollback(ctx)
+	b, j, e := readModeV3Journal(ctx, tx, id, owner)
+	if e != nil {
+		return zero, models.StatusError, e
+	}
+	if j == nil {
+		return zero, models.StatusError, futureslifecycle.ErrConflict
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, models.StatusError, futureslifecycle.ErrUnknown
+	}
+	return *j, b.Status, nil
+}
+
+// Sole positive worker status writer. The opaque transition comes only
+// from the actual protected supervisor and retains append-only run and
+// native evidence. All unknown commits stay unknown; no implicit retry.
+func (s *Store) TransitionFuturesWorkerV1(ctx context.Context, id, owner, planID string, revision int64, t futureslifecycle.WorkerTransitionV1) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	if ctx == nil || ctx.Err() != nil {
+		return zero, futureslifecycle.ErrConflict
+	}
+	tx, e := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if e != nil {
+		return zero, e
+	}
+	defer tx.Rollback(ctx)
+	b, j, e := readModeV3Journal(ctx, tx, id, owner)
+	if e != nil {
+		return zero, e
+	}
+	if j == nil || j.PlanID != planID || j.Revision != revision || b.Status == models.StatusStopped {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, status, e := futureslifecycle.ApplyWorkerTransitionV1(b, *j, t, time.Now().UTC())
+	if e != nil {
+		return zero, e
+	}
+	if !futureslifecycle.WorkerStatusCompatibleV1(next, status) || next.Revision <= j.Revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	raw, e := json.Marshal(map[string]any{futureslifecycle.ModeV3StateKey: next})
+	if e != nil {
+		return zero, e
+	}
+	msg := models.ErrNativeFuturesBotRequired.Error()
+	if status == models.StatusRunning || status == models.StatusStopped {
+		msg = ""
+	}
+	if status != models.StatusError && status != models.StatusRunning && status != models.StatusStopped {
+		return zero, futureslifecycle.ErrConflict
+	}
+	res, e := tx.Exec(ctx, `UPDATE bots SET state=$4,status=$5,error=$6,updated_at=now(),
+ started_at=CASE WHEN $5='running' THEN now() ELSE started_at END,
+ stopped_at=CASE WHEN $5='stopped' THEN now() WHEN $5='running' THEN NULL ELSE stopped_at END
+ WHERE id=$1 AND user_id=$2 AND market='FUTURES' AND status=$3`,
+		b.ID, b.UserID, string(b.Status), raw, string(status), msg)
+	if e != nil {
+		return zero, e
+	}
+	if res.RowsAffected() != 1 {
+		return zero, futureslifecycle.ErrConflict
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}
+
+var _ futureslifecycle.ProtectedWorkerStoreV1 = (*Store)(nil)

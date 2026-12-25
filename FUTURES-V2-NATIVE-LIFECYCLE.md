@@ -195,3 +195,68 @@ needs protected deployed roles, current head and lease provider,
 durable global consumption/recovery after uncertainty, real strategy
 worker fencing/activation and terminal aggregate proof. No keys,
 credentials, DB migration, live requests or funding are supplied here.
+
+## Protected worker lifecycle and original consumption recovery
+
+Backend commit `d8a7d555553b164cb9aa02684320ffccf5e5f31e` supplies
+the additive restricted original bot-consumption reader and signature
+contract. The local mirror retains OPEN/CANCEL only, including the exact
+original grant codecs and independent consumption signature verifier.
+The protected reader verifies the global same-transaction consumption,
+original outcome/witness and current writer scope; absence is a refusal,
+not a reason to send again. A distinct independently pinned
+consumption signer and an independently signed current checkpoint and
+original native recovery are required. Historical original grant keys
+can be explicitly retained for read-only verification after rotation.
+Signed consumption is recorded separately from a definite direct HTTP
+reply. Unknown delivery cannot be promoted by unsigned or ordinary
+owner-recovery material.
+
+The unmounted `ProtectedStrategySupervisorV1.Run` source is a single
+owned fixed-plan strategy worker. Its protected typed provider supplies
+exact canonical native opening/cancel requests, separate current
+checkpoint/recovery observations, and actual signed worker-role
+admission. It never uses a public user route or legacy engine strategy.
+The distinct `BITDX_FUTURES_V3_BOT_WORKER_LEASE_V1\n` signed
+permit fixes bot, owner, strategy spec, local plan, release/epoch,
+worker generation/lease, prior external fence generation and actual
+current writer and source/Book checkpoint. No worker role, signer or
+plan provider is generated in this repository.
+
+The serializable owner/revision CAS retains bounded run history
+alongside the immutable original order journal. One owned worker
+claims its independently fenced generation before dispatch; replay
+of a claimed native request is never sent again. A restart can
+reconcile a positive actual globally consumed original, or it holds
+the uncertainty. After all required openings are committed and
+independently verified, a fresh complete current signed Book and
+aggregate original receipt proof, plus a matching signed READY
+permit, allow the protected CAS to set RUNNING while this actual
+worker enters its monitor loop. The worker checks its bounded permit
+and protected heartbeat; lease or scope loss holds it. A persisted
+RUNNING row alone never proves a worker survived a restart.
+
+A stop signal drains the owned submission loop, requires a separate
+signed DRAIN permit, and authorizes exact independently approved
+native CANCEL only for known originally resting orders. A
+CLAIM_DRAIN permit permits fenced restart of stop-only reconciliation,
+and the immutable stop-only claim remains durable even if the process
+crashes before recording DRAIN. No subsequent run may resume openings.
+All required original terminal
+receipts and a fresh complete current Book proving the exact order
+IDs absent, and a matching signed TERMINAL permit, are necessary
+before STOPPED. Unknown or incomplete partial start/stop remains
+held; confirmed prior fills, lots, original receipts and other
+obligations remain intact. This code never deletes them. The current
+stock peer read returns a complete current Book only if one original
+post-image is still exactly current; a different current head
+without a signed full image fails closed.
+
+This is a bounded, fixed immutable initial-plan worker source, not a
+verified dynamic Grid/DCA/TWAP replenishment planner. No actual
+strategy-worker admission/fence or per-order independently approved
+plan producer is mounted in the backend; its separate protected
+identity and actual signers must be supplied and independently
+verified. Existing production Start/StartAll/Stop remain held by
+default, and no real role, balance, network request, worker, database
+transaction or native order has been executed in source tests.

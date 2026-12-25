@@ -126,6 +126,9 @@ func ClaimNativeDispatchV3(b *models.Bot, j ModeJournalV3, index int, d NativeDi
 	var err error
 	switch d.path {
 	case w.AtomicV3BotOpenPath:
+		if workerStopIntentV1(j) {
+			return ModeJournalV3{}, ErrConflict
+		}
 		if e.OpeningDispatchSHA != "" || e.NativeOutcomeSHA != "" {
 			return ModeJournalV3{}, ErrUnknown
 		}
@@ -239,6 +242,9 @@ type NativeBotV3Config struct {
 	RecoverySignerRef, RecoverySignerSHA256                               string
 	CheckpointSignerRef                                                   string
 	CheckpointSigner                                                      ed25519.PublicKey
+	ConsumptionSignerRef, ConsumptionSignerSHA256                         string
+	ConsumptionReaderApprovalRef                                          string
+	HistoricalGrantPins                                                   []HistoricalBotGrantPinV1
 }
 
 type NativeModeStoreV3 interface {
@@ -271,6 +277,11 @@ func NewNativeBotCoordinatorV3(c NativeBotV3Config, store NativeModeStoreV3) (*N
 	}
 	// Capture the key before testing its identity and retaining it.
 	c.CheckpointSigner = bytes.Clone(c.CheckpointSigner)
+	var pinsOK bool
+	c, pinsOK = prepareConsumptionPinsV1(c)
+	if !pinsOK {
+		return nil, ErrConflict
+	}
 	u, e := parseNativeBotBaseV3(c.BaseURL)
 	if !c.Enabled || store == nil || e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
 		u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
@@ -499,7 +510,7 @@ func RecordNativeRecoveryV3(b *models.Bot, j ModeJournalV3, index int, s NativeR
 	n.Entries = append([]ModeEntryV3(nil), j.Entries...)
 	switch s.path {
 	case w.AtomicV3BotOpenPath:
-		if e.OpeningDirectSHA == "" || e.NativePlanSHA != shaBytes(s.plan) || e.OpeningDirectSHA != e.NativeOutcomeSHA {
+		if observedNativeOriginal(e.OpeningDirectSHA, e.OpeningConsumptionSHA) == "" || e.NativePlanSHA != shaBytes(s.plan) || e.NativeOutcomeSHA == "" {
 			return ModeJournalV3{}, ErrUnknown
 		}
 		v, err := w.VerifyOwnerModeRecoveryV3(s.pin, s.plan, s.reader, s.manifest, s.signature, now.Unix())
@@ -507,7 +518,7 @@ func RecordNativeRecoveryV3(b *models.Bot, j ModeJournalV3, index int, s NativeR
 			return ModeJournalV3{}, ErrConflict
 		}
 		raw, ok := v.OriginalOutcome()
-		if !ok || shaBytes(raw) != e.OpeningDirectSHA {
+		if !ok || shaBytes(raw) != e.NativeOutcomeSHA {
 			return ModeJournalV3{}, ErrConflict
 		}
 		if _, _, ok = v.CurrentBook(); !ok {
@@ -529,7 +540,7 @@ func RecordNativeRecoveryV3(b *models.Bot, j ModeJournalV3, index int, s NativeR
 		}
 		n.Entries[index].OpeningRecoverySHA = h
 	case w.AtomicV3BotCancelPath:
-		if e.CancelDirectSHA == "" || e.NativeExitPlanSHA != shaBytes(s.plan) || e.CancelDirectSHA != e.NativeExitReceiptSHA {
+		if observedNativeOriginal(e.CancelDirectSHA, e.CancelConsumptionSHA) == "" || e.NativeExitPlanSHA != shaBytes(s.plan) || e.NativeExitReceiptSHA == "" {
 			return ModeJournalV3{}, ErrUnknown
 		}
 		v, err := w.VerifyAtomicV3ExitRecovery(s.pin, s.plan, s.reader, s.manifest, s.signature, now.Unix())
@@ -537,7 +548,7 @@ func RecordNativeRecoveryV3(b *models.Bot, j ModeJournalV3, index int, s NativeR
 			return ModeJournalV3{}, ErrConflict
 		}
 		raw, ok := v.OriginalReceipt()
-		if !ok || shaBytes(raw) != e.CancelDirectSHA {
+		if !ok || shaBytes(raw) != e.NativeExitReceiptSHA {
 			return ModeJournalV3{}, ErrConflict
 		}
 		_, book, ok := v.CurrentBook()

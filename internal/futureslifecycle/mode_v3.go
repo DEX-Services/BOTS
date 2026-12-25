@@ -99,30 +99,33 @@ type ModeEntryV3 struct {
 	// Shape-only SHA values are local correlation evidence. Bot state is
 	// projected by existing API routes: never store raw private plan,
 	// receipt, custody, lot, grant, signer or wallet fields in this journal.
-	IntentSHA            string `json:"intentSha,omitempty"`
-	NativePlanSHA        string `json:"nativePlanSha,omitempty"`
-	NativeOutcomeSHA     string `json:"nativeOutcomeSha,omitempty"`
-	OpeningGrantSHA      string `json:"openingGrantSha,omitempty"`
-	OpeningGrantNonceSHA string `json:"openingGrantNonceSha,omitempty"`
-	OpeningGrantRefSHA   string `json:"openingGrantRefSha,omitempty"`
-	CancelGrantSHA       string `json:"cancelGrantSha,omitempty"`
-	CancelGrantNonceSHA  string `json:"cancelGrantNonceSha,omitempty"`
-	CancelGrantRefSHA    string `json:"cancelGrantRefSha,omitempty"`
-	NativeExitPlanSHA    string `json:"nativeExitPlanSha,omitempty"`
-	NativeExitReceiptSHA string `json:"nativeExitReceiptSha,omitempty"`
-	OpeningDispatchSHA   string `json:"openingDispatchSha,omitempty"`
-	OpeningDirectSHA     string `json:"openingDirectSha,omitempty"`
-	OpeningRecoverySHA   string `json:"openingRecoverySha,omitempty"`
-	CancelDispatchSHA    string `json:"cancelDispatchSha,omitempty"`
-	CancelDirectSHA      string `json:"cancelDirectSha,omitempty"`
-	CancelRecoverySHA    string `json:"cancelRecoverySha,omitempty"`
+	IntentSHA             string `json:"intentSha,omitempty"`
+	NativePlanSHA         string `json:"nativePlanSha,omitempty"`
+	NativeOutcomeSHA      string `json:"nativeOutcomeSha,omitempty"`
+	OpeningGrantSHA       string `json:"openingGrantSha,omitempty"`
+	OpeningGrantNonceSHA  string `json:"openingGrantNonceSha,omitempty"`
+	OpeningGrantRefSHA    string `json:"openingGrantRefSha,omitempty"`
+	CancelGrantSHA        string `json:"cancelGrantSha,omitempty"`
+	CancelGrantNonceSHA   string `json:"cancelGrantNonceSha,omitempty"`
+	CancelGrantRefSHA     string `json:"cancelGrantRefSha,omitempty"`
+	NativeExitPlanSHA     string `json:"nativeExitPlanSha,omitempty"`
+	NativeExitReceiptSHA  string `json:"nativeExitReceiptSha,omitempty"`
+	OpeningDispatchSHA    string `json:"openingDispatchSha,omitempty"`
+	OpeningDirectSHA      string `json:"openingDirectSha,omitempty"`
+	OpeningConsumptionSHA string `json:"openingConsumptionSha,omitempty"`
+	OpeningRecoverySHA    string `json:"openingRecoverySha,omitempty"`
+	CancelDispatchSHA     string `json:"cancelDispatchSha,omitempty"`
+	CancelDirectSHA       string `json:"cancelDirectSha,omitempty"`
+	CancelConsumptionSHA  string `json:"cancelConsumptionSha,omitempty"`
+	CancelRecoverySHA     string `json:"cancelRecoverySha,omitempty"`
 }
 
 type ModeJournalV3 struct {
-	Plan     ModePlanV3    `json:"plan"`
-	PlanID   string        `json:"planId"`
-	Revision int64         `json:"revision"`
-	Entries  []ModeEntryV3 `json:"entries"`
+	Plan       ModePlanV3        `json:"plan"`
+	PlanID     string            `json:"planId"`
+	Revision   int64             `json:"revision"`
+	Entries    []ModeEntryV3     `json:"entries"`
+	WorkerRuns []ModeWorkerRunV1 `json:"workerRuns,omitempty"`
 }
 
 func modePlanID(p ModePlanV3) string {
@@ -217,10 +220,12 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 		for _, proof := range [][2]string{
 			{e.OpeningDispatchSHA, e.OpeningGrantSHA},
 			{e.OpeningDirectSHA, e.OpeningDispatchSHA},
-			{e.OpeningRecoverySHA, e.OpeningDirectSHA},
+			{e.OpeningConsumptionSHA, e.OpeningDispatchSHA},
+			{e.OpeningRecoverySHA, observedNativeOriginal(e.OpeningDirectSHA, e.OpeningConsumptionSHA)},
 			{e.CancelDispatchSHA, e.CancelGrantSHA},
 			{e.CancelDirectSHA, e.CancelDispatchSHA},
-			{e.CancelRecoverySHA, e.CancelDirectSHA},
+			{e.CancelConsumptionSHA, e.CancelDispatchSHA},
+			{e.CancelRecoverySHA, observedNativeOriginal(e.CancelDirectSHA, e.CancelConsumptionSHA)},
 		} {
 			if proof[0] != "" {
 				if !validDigest(proof[0]) || !validDigest(proof[1]) {
@@ -231,11 +236,14 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 		}
 		if (e.OpeningDirectSHA != "" && e.OpeningDirectSHA != e.NativeOutcomeSHA) ||
 			(e.CancelDirectSHA != "" && e.CancelDirectSHA != e.NativeExitReceiptSHA) ||
+			(e.OpeningConsumptionSHA != "" && !validDigest(e.NativeOutcomeSHA)) ||
+			(e.CancelConsumptionSHA != "" && !validDigest(e.NativeExitReceiptSHA)) ||
 			(e.CancelDispatchSHA != "" && e.OpeningRecoverySHA == "") {
 			return ErrConflict
 		}
 	}
-	if rev != j.Revision {
+	workerRev, ok := validateWorkerRunsV1(j.WorkerRuns)
+	if !ok || rev+workerRev != j.Revision {
 		return ErrConflict
 	}
 	return nil
