@@ -293,12 +293,15 @@ independently approved noncrossing post-only GTC Grid and bounded
 MARKET IOC DCA/TWAP are proposed by this source. The previous generic
 GTC is not silently converted, Cross/BI2X/nonzero fee routes are not
 assumed, and an opposite Grid opening requires explicit approval of
-that native opening behavior. Grid replenishment requires the exact
-original committed resting order and complete independently signed
-maker fill receipts with contiguous actual order versions, remaining
-quantity and unique effects; a full quantity terminal and signed
-current complete Book absence are both required. A terminal partial,
-cancel, absent public order or unknown effect never creates a flip.
+that native opening behavior. Grid replenishment now consumes the exact
+protected native maker-roster observation. The independently admitted
+worker READBACK scope binds the actual reader approval, immutable local
+child/owner/spec and current head. The distinct roster signature, every
+original recovery proof, complete actual maker-fill ordered versions
+and remaining quantities, and independently signed current complete
+Book/source must all verify. Only complete actual FILLED quantity can
+replenish; cancellation, partial fill, absent public order, missing or
+unknown proof cannot.
 
 The protected dynamic worker source claims an independently fenced
 worker generation, persists a candidate child before any dispatch,
@@ -331,8 +334,11 @@ signed global consumption read can reconcile a lost acknowledgement;
 new child-plan-specific reader approval must come from the independent
 worker authority, not be inferred from the recovery response. A
 durable stop-only claim/drain forbids all future opening cycles and
-can perform exact native CANCEL for known remaining orders, preserving
-all original fills and lots.
+can perform exact native CANCEL only after a positive current OPEN
+maker-roster observation proves the precise order version, remaining
+quantity and current head. A complete actual filled maker terminal is
+skipped; refusal or absent proof never authorizes cancellation or
+deletion. All original fills and lots are preserved.
 
 The external independently admitted preparation/final-approval,
 current-market, worker admission, writer-lease and complete maker-order

@@ -49,7 +49,6 @@ type DynamicStockWriterLeaseSourceV1 interface {
 // Composition does not delegate Opening to an unverified generic callback.
 type DynamicProtectedReadCancelSourceV1 interface {
 	Market(context.Context, DynamicStoreScopeV1) (StrategyMarketInputV1, error)
-	MakerTerminal(context.Context, DynamicStoreScopeV1, string) (ProtectedGridTerminalRosterV1, error)
 	Cancel(context.Context, DynamicProtectedSlotV1) (ProtectedNativeTaskV1, error)
 	ObserveOpening(context.Context, DynamicProtectedSlotV1) (ProtectedNativeObservationV1, error)
 	ObserveCancel(context.Context, DynamicProtectedSlotV1) (ProtectedNativeObservationV1, error)
@@ -74,6 +73,9 @@ type ProtectedDynamicStockProviderV1 struct {
 	approvals                  DynamicStockPlanApprovalSourceV1
 	leases                     DynamicStockWriterLeaseSourceV1
 	prestate                   *NativeStockDynamicPrestateClientV1
+	makerRoster                DynamicStockMakerRosterSourceV1
+	rosterPin, rosterMarket    DynamicStockSignerPinV1
+	rosterWorker               WorkerPermitVerifierV1
 	pins                       DynamicStockPreparationPinsV1
 	workerRef, marketRef       string
 	workerKeySHA, marketKeySHA string
@@ -122,8 +124,8 @@ func stockPreparationPinsV1(c NativeBotV3Config, p DynamicStockPreparationPinsV1
 	}
 	return out, true
 }
-func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, prestate *NativeStockDynamicPrestateClientV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
-	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || nilWorkerDependency(approvals) || nilWorkerDependency(leases) || !prestate.matchesNative(native) {
+func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, prestate *NativeStockDynamicPrestateClientV1, makerRoster DynamicStockMakerRosterSourceV1, rosterPin DynamicStockSignerPinV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
+	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || nilWorkerDependency(approvals) || nilWorkerDependency(leases) || nilWorkerDependency(makerRoster) || !prestate.matchesNative(native) {
 		return nil, ErrConflict
 	}
 	store, ok := native.store.(DynamicStrategyStoreV1)
@@ -138,7 +140,13 @@ func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCanc
 	if !ok {
 		return nil, ErrConflict
 	}
-	return &ProtectedDynamicStockProviderV1{readCancel, native, store, approvals, leases, prestate, p, v.signerRef, m.ref, shaBytes(v.key), shaBytes(m.key)}, nil
+	rp, ok := dynamicMakerRosterSignerPinV1(native.cfg, p, v, m, rosterPin)
+	if !ok {
+		return nil, ErrConflict
+	}
+	return &ProtectedDynamicStockProviderV1{DynamicProtectedReadCancelSourceV1: readCancel, native: native, store: store, approvals: approvals, leases: leases, prestate: prestate,
+		makerRoster: makerRoster, rosterPin: rp, rosterMarket: DynamicStockSignerPinV1{m.ref, bytes.Clone(m.key)}, rosterWorker: WorkerPermitVerifierV1{v.signerRef, bytes.Clone(v.key)},
+		pins: p, workerRef: v.signerRef, marketRef: m.ref, workerKeySHA: shaBytes(v.key), marketKeySHA: shaBytes(m.key)}, nil
 }
 
 // Use the exact currently persisted child and current durable worker

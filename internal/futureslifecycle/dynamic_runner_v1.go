@@ -27,7 +27,6 @@ type DynamicProtectedSlotV1 struct {
 // This worker does not mint a plan approval, key, quote or native receipt.
 type DynamicProtectedProviderV1 interface {
 	Market(context.Context, DynamicStoreScopeV1) (StrategyMarketInputV1, error)
-	MakerTerminal(context.Context, DynamicStoreScopeV1, string) (ProtectedGridTerminalRosterV1, error)
 	Opening(context.Context, DynamicProtectedSlotV1) (ProtectedNativeTaskV1, error)
 	Cancel(context.Context, DynamicProtectedSlotV1) (ProtectedNativeTaskV1, error)
 	ObserveOpening(context.Context, DynamicProtectedSlotV1) (ProtectedNativeObservationV1, error)
@@ -39,7 +38,7 @@ type DynamicProtectedProviderV1 interface {
 type ProtectedDynamicRunnerV1 struct {
 	native         *NativeBotCoordinatorV3
 	store          DynamicStrategyStoreV1
-	provider       DynamicProtectedProviderV1
+	provider       *ProtectedDynamicStockProviderV1
 	workerVerifier WorkerPermitVerifierV1
 	marketVerifier StrategyMarketVerifierV1
 	mu             sync.Mutex
@@ -55,7 +54,7 @@ func NewProtectedDynamicRunnerV1(native *NativeBotCoordinatorV3, p DynamicProtec
 	// independently verified final-approval adapter, not an arbitrary
 	// provider that can return an otherwise well-shaped dispatch.
 	protected, ok := p.(*ProtectedDynamicStockProviderV1)
-	if !ok || protected == nil || protected.native != native || !protected.prestate.matchesNative(native) ||
+	if !ok || protected == nil || protected.native != native || !protected.prestate.matchesNative(native) || nilWorkerDependency(protected.makerRoster) ||
 		protected.workerRef != v.signerRef || protected.marketRef != m.ref ||
 		protected.workerKeySHA != shaBytes(v.key) || protected.marketKeySHA != shaBytes(m.key) {
 		return nil, ErrConflict
@@ -68,7 +67,7 @@ func NewProtectedDynamicRunnerV1(native *NativeBotCoordinatorV3, p DynamicProtec
 	if !s.Valid() || s.BotID != native.cfg.BotID || s.Owner != native.cfg.OwnerID {
 		return nil, ErrConflict
 	}
-	return &ProtectedDynamicRunnerV1{native: native, store: store, provider: p, workerVerifier: v, marketVerifier: m}, nil
+	return &ProtectedDynamicRunnerV1{native: native, store: store, provider: protected, workerVerifier: v, marketVerifier: m}, nil
 }
 func (a *ProtectedDynamicRunnerV1) permit(j DynamicStrategyJournalV1, in WorkerPermitInputV1, phase string) (workerPermitSnapshotV1, error) {
 	helper := ProtectedStrategySupervisorV1{native: a.native, verifier: a.workerVerifier}
@@ -432,14 +431,8 @@ func (a *ProtectedDynamicRunnerV1) Run(ctx context.Context, claim WorkerPermitIn
 						if used[en.OrderID] {
 							continue
 						}
-						proof, pe := a.provider.MakerTerminal(wc, a.store.DynamicScopeV1(), en.OrderID)
-						if errors.Is(pe, ErrDynamicNotDueV1) {
-							continue
-						}
-						if pe != nil || proof.ParentOrderID != en.OrderID {
-							return ErrUnknown
-						}
-						terminal, pe = a.native.VerifyGridTerminalV1(j, m, proof, time.Now().UTC())
+						var pe error
+						terminal, _, pe = a.provider.observeGridMakerOrder(wc, j, r, m, en.OrderID, true)
 						if errors.Is(pe, ErrDynamicNotDueV1) {
 							continue
 						}
@@ -546,14 +539,15 @@ func (a *ProtectedDynamicRunnerV1) drain(ctx context.Context) error {
 				if e != nil {
 					return e
 				}
-				proof, e := a.provider.MakerTerminal(dc, a.store.DynamicScopeV1(), en.OrderID)
-				if e == nil {
-					if _, e = a.native.verifyGridTerminal(j, m, proof, time.Now().UTC(), false); e == nil {
-						continue
-					}
+				_, roster, e := a.provider.observeGridMakerOrder(dc, j, r, m, en.OrderID, false)
+				if e == nil { // actual fully filled native maker terminal
+					continue
+				}
+				if !errors.Is(e, ErrDynamicNotDueV1) || len(roster.rows) != 1 || roster.rows[0].State != "OPEN" {
+					return ErrUnknown // missing/refused/unknown is not OPEN
 				}
 				task, e := a.provider.Cancel(dc, slot)
-				if e != nil || !a.scopeDispatch(j, r, task.Dispatch) || task.Dispatch.path != w.AtomicV3BotCancelPath {
+				if e != nil || !a.scopeDispatch(j, r, task.Dispatch) || !matchDynamicRosterCancelV1(roster, task.Dispatch, time.Now().UTC()) {
 					return ErrUnknown
 				}
 				if _, e = a.native.Execute(dc, cy.Child, k, task.Dispatch, task.WriterLease); e != nil {
@@ -592,7 +586,8 @@ func (a *ProtectedDynamicRunnerV1) drain(ctx context.Context) error {
 			}
 		}
 	}
-	// No sufficient complete dynamic terminal roster provider is committed.
+	// No independently admitted whole-dynamic terminal aggregate plus
+	// terminal worker authority is mounted yet.
 	// All confirmed CANCELs remain durable, all lots remain intact, and no
 	// STOPPED/deletion assertion is made as a result of this drain attempt.
 	return ErrUnknown
