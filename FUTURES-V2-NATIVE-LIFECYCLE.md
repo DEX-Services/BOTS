@@ -347,6 +347,16 @@ role provisioning and actual connections are not established by these
 typed source contracts. No dynamic RUNNING or STOPPED assertion
 is made by planning or the bounded drain; complete dynamic terminal
 aggregate and actual live worker/role provisioning remain separate.
+The protected known-terminal aggregate component now enumerates all
+locally initiated children with their exact reconciled originals and any
+native cancellation receipts. It requires complete independently
+signed positive terminal roster batches sharing the current head,
+worker lease and revision before returning its opaque evidence. Its
+bounded 1024-child safety refusal is not a product limit. Unattempted
+local slots, missing effects or a known-roster proof alone cannot prove
+the absence of extra native or legacy obligations. The distinct
+native root-wide coverage and independently admitted worker TERMINAL
+fence must also verify before any positive status or cleanup.
 The source is executable with a genuinely admitted provider, not an
 approval issuer or a fallback to legacy Grid/DCA/TWAP/Market Maker.
 No new live role/key, DB/DDL, real worker, market query/order, funds,
