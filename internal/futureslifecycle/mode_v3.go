@@ -110,6 +110,12 @@ type ModeEntryV3 struct {
 	CancelGrantRefSHA    string `json:"cancelGrantRefSha,omitempty"`
 	NativeExitPlanSHA    string `json:"nativeExitPlanSha,omitempty"`
 	NativeExitReceiptSHA string `json:"nativeExitReceiptSha,omitempty"`
+	OpeningDispatchSHA   string `json:"openingDispatchSha,omitempty"`
+	OpeningDirectSHA     string `json:"openingDirectSha,omitempty"`
+	OpeningRecoverySHA   string `json:"openingRecoverySha,omitempty"`
+	CancelDispatchSHA    string `json:"cancelDispatchSha,omitempty"`
+	CancelDirectSHA      string `json:"cancelDirectSha,omitempty"`
+	CancelRecoverySHA    string `json:"cancelRecoverySha,omitempty"`
 }
 
 type ModeJournalV3 struct {
@@ -207,6 +213,26 @@ func (j ModeJournalV3) Validate(b *models.Bot) error {
 				return ErrConflict
 			}
 			rev++
+		}
+		for _, proof := range [][2]string{
+			{e.OpeningDispatchSHA, e.OpeningGrantSHA},
+			{e.OpeningDirectSHA, e.OpeningDispatchSHA},
+			{e.OpeningRecoverySHA, e.OpeningDirectSHA},
+			{e.CancelDispatchSHA, e.CancelGrantSHA},
+			{e.CancelDirectSHA, e.CancelDispatchSHA},
+			{e.CancelRecoverySHA, e.CancelDirectSHA},
+		} {
+			if proof[0] != "" {
+				if !validDigest(proof[0]) || !validDigest(proof[1]) {
+					return ErrConflict
+				}
+				rev++
+			}
+		}
+		if (e.OpeningDirectSHA != "" && e.OpeningDirectSHA != e.NativeOutcomeSHA) ||
+			(e.CancelDirectSHA != "" && e.CancelDirectSHA != e.NativeExitReceiptSHA) ||
+			(e.CancelDispatchSHA != "" && e.OpeningRecoverySHA == "") {
+			return ErrConflict
 		}
 	}
 	if rev != j.Revision {

@@ -258,3 +258,58 @@ func (s *Store) ObserveFuturesModeCancelReceiptV1(ctx context.Context, id, owner
 	}
 	return next, nil
 }
+
+// Native dispatch, direct reply and independent current recovery each share
+// the exact existing owner/revision CAS. A committed dispatch is a one-use
+// local claim, not a retriable queue. Every unknown remains held.
+func (s *Store) transitionFuturesNativeV3(ctx context.Context, id, owner, planID string, revision int64,
+	transition func(*models.Bot, futureslifecycle.ModeJournalV3) (futureslifecycle.ModeJournalV3, error)) (futureslifecycle.ModeJournalV3, error) {
+	var zero futureslifecycle.ModeJournalV3
+	if ctx == nil || ctx.Err() != nil {
+		return zero, futureslifecycle.ErrConflict
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	b, current, err := readModeV3Journal(ctx, tx, id, owner)
+	if err != nil {
+		return zero, err
+	}
+	if current == nil || current.PlanID != planID || current.Revision != revision {
+		return zero, futureslifecycle.ErrConflict
+	}
+	next, err := transition(b, *current)
+	if err != nil {
+		return zero, err
+	}
+	if next.Revision != current.Revision {
+		if err = writeModeV3Journal(ctx, tx, b, next); err != nil {
+			return zero, err
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		return zero, futureslifecycle.ErrUnknown
+	}
+	return next, nil
+}
+func (s *Store) ClaimFuturesNativeV3(ctx context.Context, id, owner, planID string, revision int64, index int, d futureslifecycle.NativeDispatchV3,
+	ov futureslifecycle.OpeningGrantVerifierV1, cv futureslifecycle.CancelGrantVerifierV1) (futureslifecycle.ModeJournalV3, error) {
+	return s.transitionFuturesNativeV3(ctx, id, owner, planID, revision, func(b *models.Bot, j futureslifecycle.ModeJournalV3) (futureslifecycle.ModeJournalV3, error) {
+		return futureslifecycle.ClaimNativeDispatchV3(b, j, index, d, ov, cv, time.Now().UTC())
+	})
+}
+func (s *Store) RecordFuturesNativeV3(ctx context.Context, id, owner, planID string, revision int64, index int, r futureslifecycle.NativeDirectV3) (futureslifecycle.ModeJournalV3, error) {
+	return s.transitionFuturesNativeV3(ctx, id, owner, planID, revision, func(b *models.Bot, j futureslifecycle.ModeJournalV3) (futureslifecycle.ModeJournalV3, error) {
+		return futureslifecycle.RecordNativeDirectV3(b, j, index, r)
+	})
+}
+func (s *Store) RecordFuturesNativeRecoveryV3(ctx context.Context, id, owner, planID string, revision int64, index int, r futureslifecycle.NativeRecoveryEvidenceV3) (futureslifecycle.ModeJournalV3, error) {
+	return s.transitionFuturesNativeV3(ctx, id, owner, planID, revision, func(b *models.Bot, j futureslifecycle.ModeJournalV3) (futureslifecycle.ModeJournalV3, error) {
+		return futureslifecycle.RecordNativeRecoveryV3(b, j, index, r, time.Now().UTC())
+	})
+}
+
+var _ futureslifecycle.NativeModeStoreV3 = (*Store)(nil)
+var _ futureslifecycle.NativeRecoveryStoreV3 = (*Store)(nil)

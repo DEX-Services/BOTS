@@ -152,3 +152,46 @@ every exact owner/order/version terminal result is independently proven.
 Uncertain or partial start must remain held and preserve the original
 ledger and journal evidence. A locally committed journal does not prove the
 wallet or matcher commit, nor can it fence an older running process.
+
+## Protected native execution and current recovery (unmounted)
+
+The committed backend private V3 transport at `0ff93b22` supplies the
+exact dedicated bot opening and CANCEL endpoints. The wire mirror
+`atomic_transport_v3.go` is byte-identical (SHA-256
+`e16f561c907bbb172e9f0034bfd00d42e48fbfb2ef0a331c924d25cb3e04dc6d`).
+The stock original-opening recovery verifier mirrors backend `4f94da3`;
+the exit verifier deliberately keeps only its CANCEL branch.
+
+`NativeBotCoordinatorV3` is executable source with explicit protected
+configuration, not a mounted feature. It requires scoped bot identity,
+independent opening/cancel/checkpoint/recovery key pins, a TLS 1.3
+client identity and pinned, normally verified native server at an explicit
+private or loopback IPv4 address and port. It cannot
+use a user ticket, generic URL path, redirect, proxy or bearer token.
+The independently signed pre-checkpoint must match the expected current
+fence; the exact bot grant binds the writer lease digest, and the native
+endpoint additionally verifies actual current role, owner/maker/policy
+and global nonce consumption. A serializable owner/revision CAS commits
+the immutable dispatch digest before the sole request. Any ambiguous
+HTTP, lost acknowledgement or DB commit remains held without resending.
+
+A definite authenticated original response is decoded and recorded
+separately from shape-only receipts. Independent recovery uses the
+distinct committed signature/domain, a separately signed current
+checkpoint, the same writer/lease and exact original receipt bytes.
+Only an immediate matching signed source/Book observation can record
+the corresponding verified effect. Earlier effects must be confirmed
+before another initial request can be dispatched. CANCEL removes the
+exact order and releases its residual hold, not prior filled lots.
+
+These proof and dispatch markers are retained as hashes and are not a
+live worker, perpetual lease, or current no-obligation assertion.
+After a lost direct acknowledgement, the native original read schema
+does not independently prove bot grant consumption; a separately
+authorized global bot-consumption readback remains necessary. The new
+coordinator is not mounted in Start/StartAll/Stop, and does not write
+RUNNING/STOPPED or delete data. Actual positive lifecycle integration
+needs protected deployed roles, current head and lease provider,
+durable global consumption/recovery after uncertainty, real strategy
+worker fencing/activation and terminal aggregate proof. No keys,
+credentials, DB migration, live requests or funding are supplied here.
