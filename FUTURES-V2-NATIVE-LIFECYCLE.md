@@ -304,6 +304,18 @@ The protected dynamic worker source claims an independently fenced
 worker generation, persists a candidate child before any dispatch,
 requests exact admitted native plan/grant material from the typed
 producer, and executes only through the existing guarded native client.
+The stock-only preparation adapter now accepts the canonical matcher
+native prestate and preparation-grant wire, verifies the independent
+checkpoint and preparation signatures, and reproduces the proposed
+FIFO plan from the complete actual current images. It compares exact
+canonical bytes and requires separate native owner, maker, policy,
+checkpoint and bot-opening signatures over that exact plan before
+returning an existing one-use dispatch task. The durable slot, worker
+generation, revision, lease digest and original economic expiry are
+rechecked before and after preparation and final approval. The raw
+writer lease is requested separately only for direct execution and
+never passed to either approval source. A generic opening callback
+cannot substitute for this adapter.
 Every first opening claim and send must occur before its immutable
 market/terminal expiry; a stale unsent slot holds rather than being
 silently re-planned. Actual original reconciliation and drain remain
@@ -316,10 +328,11 @@ durable stop-only claim/drain forbids all future opening cycles and
 can perform exact native CANCEL for known remaining orders, preserving
 all original fills and lots.
 
-The native strategy plan/current-market/worker admission issuer and
-complete maker-order terminal roster provider are not committed or
-mounted by the backend; these are explicit typed provider dependencies,
-not existing public routes. No dynamic RUNNING or STOPPED assertion
+The external independently admitted preparation/final-approval,
+current-market, worker admission, writer-lease and complete maker-order
+terminal observation providers remain unmounted; concrete protected
+role provisioning and actual connections are not established by these
+typed source contracts. No dynamic RUNNING or STOPPED assertion
 is made by planning or the bounded drain; complete dynamic terminal
 aggregate and actual live worker/role provisioning remain separate.
 The source is executable with a genuinely admitted provider, not an

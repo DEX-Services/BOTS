@@ -51,6 +51,15 @@ func NewProtectedDynamicRunnerV1(native *NativeBotCoordinatorV3, p DynamicProtec
 		!workerSignerIndependentV1(native.cfg, WorkerPermitVerifierV1{m.ref, m.key}) || m.ref == v.signerRef || bytes.Equal(m.key, v.key) {
 		return nil, ErrConflict
 	}
+	// Opening must use the actual deterministic stock preparation and
+	// independently verified final-approval adapter, not an arbitrary
+	// provider that can return an otherwise well-shaped dispatch.
+	protected, ok := p.(*ProtectedDynamicStockProviderV1)
+	if !ok || protected == nil || protected.native != native ||
+		protected.workerRef != v.signerRef || protected.marketRef != m.ref ||
+		protected.workerKeySHA != shaBytes(v.key) || protected.marketKeySHA != shaBytes(m.key) {
+		return nil, ErrConflict
+	}
 	store, ok := native.store.(DynamicStrategyStoreV1)
 	if !ok || nilWorkerDependency(store) {
 		return nil, ErrConflict

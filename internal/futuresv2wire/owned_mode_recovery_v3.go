@@ -379,6 +379,12 @@ type ownerModeRecoveryImagesV3 struct {
 // without changing field names. Parsing these complete original signed
 // bytes is shared; opening and exit decisions have separate semantic checks.
 func readOwnerModeRecoveryImagesV3(release, symbol, writer string, epoch, generation int64, r ownerModeRecoveryReadV3, bookRaw, sourceRaw []byte) (*ownerModeRecoveryImagesV3, bool) {
+	return readOwnerModeNativeImagesV3(release, symbol, writer, epoch, generation, r, bookRaw, sourceRaw, true)
+}
+
+// Current prestate is not an original outcome: only the separately signed
+// current-reader verifier may omit the historical original-membership gate.
+func readOwnerModeNativeImagesV3(release, symbol, writer string, epoch, generation int64, r ownerModeRecoveryReadV3, bookRaw, sourceRaw []byte, requireOriginal bool) (*ownerModeRecoveryImagesV3, bool) {
 	var sb ownerModeRecoveryBookImageV3
 	var ss ownerModeRecoverySourceImageV3
 	if !ownerModeReadObjectV3(bookRaw, &sb, "version", "releaseRef", "releaseEpoch", "symbol", "bookSequence", "orders") ||
@@ -458,7 +464,7 @@ func readOwnerModeRecoveryImagesV3(release, symbol, writer string, epoch, genera
 		}
 		outcomes[o.PlanSHA256] = o.OutcomeSHA256
 	}
-	if outcomes[r.PlanSHA256] != r.OutcomeSHA256 {
+	if requireOriginal && outcomes[r.PlanSHA256] != r.OutcomeSHA256 {
 		return nil, false
 	}
 	effects := map[string]ownerModeRecoveryEffectV3{}
