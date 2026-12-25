@@ -79,11 +79,28 @@ func dynamicMakerRosterRequestV1(j DynamicStrategyJournalV1, scope DynamicStoreS
 	if out.ExpiresUnix <= now.Unix() {
 		return z, nil, ErrUnknown
 	}
+	local, e := dynamicMakerRosterLocalEntriesV1(j, ids)
+	if e != nil {
+		return z, nil, e
+	}
+	for _, x := range local {
+		out.Entries = append(out.Entries, x.expected)
+	}
+	return out, local, nil
+}
+
+// Shared local-only identity selection. A concrete provider independently
+// verifies the exact worker READBACK and current checkpoint separately;
+// constructing this list from the durable journal is not native proof.
+func dynamicMakerRosterLocalEntriesV1(j DynamicStrategyJournalV1, ids []string) ([]dynamicMakerLocalEntryV1, error) {
+	if len(ids) < 1 || len(ids) > 64 {
+		return nil, ErrConflict
+	}
 	seen := map[string]bool{}
 	local := make([]dynamicMakerLocalEntryV1, 0, len(ids))
 	for _, id := range ids {
 		if !identifier(id) || seen[id] {
-			return z, nil, ErrConflict
+			return nil, ErrConflict
 		}
 		seen[id] = true
 		var cy DynamicCycleV1
@@ -92,7 +109,7 @@ func dynamicMakerRosterRequestV1(j DynamicStrategyJournalV1, scope DynamicStoreS
 			for k, en := range x.Child.Entries {
 				if en.OrderID == id {
 					if index != -1 {
-						return z, nil, ErrConflict
+						return nil, ErrConflict
 					}
 					cy = x
 					index = k
@@ -101,28 +118,27 @@ func dynamicMakerRosterRequestV1(j DynamicStrategyJournalV1, scope DynamicStoreS
 		}
 		if index < 0 || index >= len(cy.Specs) || index >= len(cy.Levels) || index >= len(cy.Child.Plan.RequestSHA) ||
 			cycleBindingV1(j.ID, cy) != cy.Child.Plan.DynamicCycleSHA || modePlanID(cy.Child.Plan) != cy.Child.PlanID {
-			return z, nil, ErrConflict
+			return nil, ErrConflict
 		}
 		en, sp := cy.Child.Entries[index], cy.Specs[index]
 		if !sp.valid() || sp.ReduceOnly || !validDigest(en.OpeningDispatchSHA) || !validDigest(en.NativePlanSHA) || !validDigest(en.NativeOutcomeSHA) || !validDigest(en.OpeningGrantSHA) ||
 			!validDigest(observedNativeOriginal(en.OpeningDirectSHA, en.OpeningConsumptionSHA)) || !validDigest(en.OpeningRecoverySHA) ||
 			en.ClientID != modeClientID(cy.Child.PlanID, index) || en.OrderID != w.OwnerModeOrderIDV3(j.Symbol, j.ReleaseRef, j.Owner, en.ClientID) ||
 			cy.Child.Plan.RequestSHA[index] != modeSpecDigest(sp) {
-			return z, nil, ErrUnknown
+			return nil, ErrUnknown
 		}
 		x := w.BotMakerRosterExpectedV1{Entry: w.BotMakerRosterEntryV1{OrderID: en.OrderID, ClientID: en.ClientID, ChildPlanID: cy.Child.PlanID, CycleBindingSHA256: cy.Child.Plan.DynamicCycleSHA, PlanSHA256: en.NativePlanSHA, GrantEvidenceSHA256: en.OpeningGrantSHA}}
 		if en.CancelDispatchSHA != "" {
 			if !validDigest(en.CancelDispatchSHA) || !validDigest(en.NativeExitPlanSHA) || !validDigest(en.CancelGrantSHA) {
-				return z, nil, ErrUnknown
+				return nil, ErrUnknown
 			}
 			x.CancelPlanSHA256, x.CancelGrantSHA256 = en.NativeExitPlanSHA, en.CancelGrantSHA
 		} else if en.NativeExitPlanSHA != "" || en.CancelGrantSHA != "" || en.CancelRecoverySHA != "" {
-			return z, nil, ErrConflict
+			return nil, ErrConflict
 		}
-		out.Entries = append(out.Entries, x)
 		local = append(local, dynamicMakerLocalEntryV1{x, en, sp, cy.Levels[index], cy.FinalSHA})
 	}
-	return out, local, nil
+	return local, nil
 }
 
 // The independent worker READBACK authority must approve this exact local

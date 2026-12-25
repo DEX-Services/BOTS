@@ -104,6 +104,16 @@ func (c *NativeStockRootCoverageClientV1) matchesStock(stock *ProtectedDynamicSt
 	if e != nil || c.readerSPKI == shaBytes(leaf.RawSubjectPublicKeyInfo) || c.serverSPKI == shaBytes(leaf.RawSubjectPublicKeyInfo) {
 		return false
 	}
+	// When the concrete maker transport is configured, do not alias its
+	// discovery or signer TLS identity to the root observation role.
+	if source, ok := stock.makerRoster.(*protectedNativeMakerRosterSourceV1); ok {
+		rootRole := &nativeMakerRosterRoleV1{clientURI: c.readerURI, clientCert: c.readerCertSHA, clientSPKI: c.readerSPKI, serverURI: c.serverURI, serverCert: c.serverCertSHA, serverSPKI: c.serverSPKI}
+		for _, b := range source.bindings {
+			if !uniqueMakerRoleV1(rootRole, b.Discovery.role) || !uniqueMakerRoleV1(rootRole, b.Signer.role) {
+				return false
+			}
+		}
+	}
 	spki, e := x509.MarshalPKIXPublicKey(p.Key)
 	return e == nil && c.readerSPKI != shaBytes(spki) && c.serverSPKI != shaBytes(spki)
 }

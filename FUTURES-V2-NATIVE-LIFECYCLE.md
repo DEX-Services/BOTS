@@ -397,6 +397,23 @@ scope and ordered signed batches reach that endpoint, never a raw
 writer lease/token or caller Reader. The response again requires the
 full independent native root verification and unchanged owner revision.
 No actual root signer, batch/worker authority or role was mounted.
+The separately configured concrete maker-roster provider now composes
+the two committed native private roles: fixed discovery reads exact
+positive native roster and separately approved complete plan-byte
+lineage; the independent signer accepts only separately authenticated
+original/current inputs and owns its two native roster reads. Every
+requested local entry and current worker READBACK is bound before
+discovery; the exact scoped immutable plans are derived from that
+native read, not from arbitrary plan identifiers. Only an independently
+admitted original/current proof source for the complete roster may
+return corresponding signed original observations (including actual
+maker/taker lineage). The client locally verifies them before asking
+the independent signer, verifies the returned same roster, and rechecks
+the owner revision. The two private role identities and the root
+signer transport cannot alias. Actual original/current roster-specific
+authority, role keys, protected configuration and native services
+remain separate prerequisites; missing proofs hold without signer
+request or effect.
 
 The two-order Grid stop/replacement synthetic regression verifies the
 local stop-first refusal and claim-first uncertain response hold: no
