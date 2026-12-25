@@ -16,17 +16,19 @@ import (
 // roster lineage, including any actual taker original; it does not exist
 // in the current mounted runtime. No writer/lease token passes to it.
 type DynamicMakerRosterOriginalProofRequestV1 struct {
-	Request                        DynamicStockMakerRosterRequestV1
-	Scope                          w.BotMakerRosterScopeV1
-	PlanReaderApprovalRef          string
-	RosterSHA256, PlanReaderSHA256 string
-	Roster                         []byte
-	Plans                          []w.BotMakerRosterPlanBytesItemV1
-	ExpiresUnix                    int64
+	Request                                     DynamicStockMakerRosterRequestV1
+	Scope                                       w.BotMakerRosterScopeV1
+	PlanReaderApprovalRef                       string
+	RosterSHA256, PlanReaderSHA256              string
+	Roster                                      []byte
+	PlanReader, Checkpoint, CheckpointSignature []byte
+	Plans                                       []w.BotMakerRosterPlanBytesItemV1
+	ExpiresUnix                                 int64
 }
 type DynamicMakerRosterOriginalProofReplyV1 struct {
 	Checkpoint, CheckpointSignature, CurrentBook, CurrentSource []byte
 	Originals                                                   []w.AtomicV3SignedObservationReply
+	ExpiresUnix                                                 int64
 }
 type DynamicMakerRosterOriginalProofSourceV1 interface {
 	ObserveMakerRosterOriginalProofs(context.Context, DynamicMakerRosterOriginalProofRequestV1) (DynamicMakerRosterOriginalProofReplyV1, error)
@@ -37,6 +39,7 @@ type DynamicMakerRosterTransportBindingV1 struct {
 	Expected  []w.BotMakerRosterExpectedV1
 	Discovery *NativeStockMakerRosterDiscoveryClientV1
 	Signer    *NativeStockMakerRosterSignerClientV1
+	Original  *NativeStockMakerRosterOriginalClientV1
 }
 type protectedNativeMakerRosterSourceV1 struct {
 	native    *NativeBotCoordinatorV3
@@ -98,7 +101,7 @@ func ownMakerRosterBindingV1(x DynamicMakerRosterTransportBindingV1) (DynamicMak
 	return x, true
 }
 func newProtectedNativeMakerRosterSourceV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, pre *NativeStockDynamicPrestateClientV1, proofs DynamicMakerRosterOriginalProofSourceV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1, rp DynamicStockSignerPinV1, bindings []DynamicMakerRosterTransportBindingV1) (*protectedNativeMakerRosterSourceV1, error) {
-	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || nilWorkerDependency(proofs) || !pre.matchesNative(native) || len(bindings) < 1 || len(bindings) > 1024 {
+	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || !pre.matchesNative(native) || len(bindings) < 1 || len(bindings) > 1024 {
 		return nil, ErrConflict
 	}
 	store, ok := native.store.(DynamicStrategyStoreV1)
@@ -131,8 +134,21 @@ func newProtectedNativeMakerRosterSourceV1(native *NativeBotCoordinatorV3, readC
 			!identifier(h.CurrentCheckpointRef) || !validDigest(h.CurrentSourceSHA256) || !validDigest(h.CurrentBookSHA256) || h.CurrentSourceSequence < 1 || h.CurrentBookSequence < 1 || h.ExpiresUnix < 1 {
 			return nil, ErrConflict
 		}
+		// Explicit precedence, never a fallback to an external source
+		// after an actual dedicated original-proof refusal.
+		if nilWorkerDependency(proofs) {
+			if !makerOriginalBindingMatchesV1(x, n, pre, p, v, m, roster) {
+				return nil, ErrConflict
+			}
+		} else if x.Original != nil {
+			return nil, ErrConflict
+		}
 		for _, o := range out {
 			if (o.Scope == x.Scope && sameCurrentWorkerPin(o.Current, x.Current) && sameExpectedMakerRosterV1(o.Expected, x.Expected)) || !uniqueMakerRoleV1(x.Discovery.role, o.Signer.role) || !uniqueMakerRoleV1(x.Signer.role, o.Discovery.role) {
+				return nil, ErrConflict
+			}
+			if x.Original != nil && (!uniqueMakerRoleV1(x.Original.role, o.Discovery.role) || !uniqueMakerRoleV1(x.Original.role, o.Signer.role) ||
+				!uniqueMakerRoleV1(o.Original.role, x.Discovery.role) || !uniqueMakerRoleV1(o.Original.role, x.Signer.role)) {
 				return nil, ErrConflict
 			}
 		}
@@ -145,7 +161,21 @@ func newProtectedNativeMakerRosterSourceV1(native *NativeBotCoordinatorV3, readC
 // old externally supplied all-in-one source. All other protected dynamic
 // scope and final native opening/cancel guards remain identical.
 func NewProtectedDynamicStockProviderWithRosterTransportV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, pre *NativeStockDynamicPrestateClientV1, proofs DynamicMakerRosterOriginalProofSourceV1, bindings []DynamicMakerRosterTransportBindingV1, rosterPin DynamicStockSignerPinV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
+	if nilWorkerDependency(proofs) {
+		return nil, ErrConflict
+	}
 	rr, e := newProtectedNativeMakerRosterSourceV1(native, readCancel, pre, proofs, pins, v, m, rosterPin, bindings)
+	if e != nil {
+		return nil, e
+	}
+	return NewProtectedDynamicStockProviderV1(native, readCancel, approvals, leases, pre, rr, rosterPin, pins, v, m)
+}
+
+// Explicit all-native read-only source composition. Every bounded batch
+// must have its independently configured fixed original-proof client;
+// an unavailable provider never falls back to a generic original lookup.
+func NewProtectedDynamicStockProviderWithNativeRosterProofsV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, pre *NativeStockDynamicPrestateClientV1, bindings []DynamicMakerRosterTransportBindingV1, rosterPin DynamicStockSignerPinV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
+	rr, e := newProtectedNativeMakerRosterSourceV1(native, readCancel, pre, nil, pins, v, m, rosterPin, bindings)
 	if e != nil {
 		return nil, e
 	}
@@ -260,7 +290,19 @@ func (a *protectedNativeMakerRosterSourceV1) ObserveStockMakerRoster(ctx context
 	request.Entries = append([]w.BotMakerRosterExpectedV1(nil), q.Entries...)
 	pc, stop := context.WithDeadline(bounded, time.Unix(expiry, 0))
 	defer stop()
-	proof, e := a.originals.ObserveMakerRosterOriginalProofs(pc, DynamicMakerRosterOriginalProofRequestV1{request, b.Scope, b.Discovery.role.approval, shaBytes(data.Roster), shaBytes(data.PlanBytes), bytes.Clone(data.Roster), plans, expiry})
+	proofRequest := DynamicMakerRosterOriginalProofRequestV1{Request: request, Scope: b.Scope, PlanReaderApprovalRef: b.Discovery.role.approval, RosterSHA256: shaBytes(data.Roster), PlanReaderSHA256: shaBytes(data.PlanBytes), Roster: bytes.Clone(data.Roster), PlanReader: bytes.Clone(data.PlanBytes), Checkpoint: bytes.Clone(admission.Checkpoint), CheckpointSignature: bytes.Clone(admission.CheckpointSignature), Plans: plans, ExpiresUnix: expiry}
+	var proof DynamicMakerRosterOriginalProofReplyV1
+	if b.Original != nil {
+		proof, e = b.Original.observe(pc, proofRequest)
+		if proof.ExpiresUnix <= time.Now().Unix() {
+			return z, ErrUnknown
+		}
+		expiry = min(expiry, proof.ExpiresUnix)
+	} else if !nilWorkerDependency(a.originals) {
+		proof, e = a.originals.ObserveMakerRosterOriginalProofs(pc, proofRequest)
+	} else {
+		return z, ErrUnknown
+	}
 	if e != nil || pc.Err() != nil || len(proof.Originals) != len(parsed.Plans) {
 		return z, ErrUnknown
 	}

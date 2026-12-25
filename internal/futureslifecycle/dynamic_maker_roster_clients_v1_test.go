@@ -228,12 +228,52 @@ func TestNativeMakerRosterTransportAndProofGateV1(t *testing.T) {
 	calls := 0
 	source := &protectedNativeMakerRosterSourceV1{native: &NativeBotCoordinatorV3{cfg: NativeBotV3Config{CheckpointSigner: cpKey.Public().(ed25519.PublicKey)}}, store: makerRosterTestStoreV1{j: j, scope: scope}, phase: makerRosterTestPhaseV1{phase: func() WorkerPermitInputV1 { return ad }}, originals: makerRosterTestOriginalsV1(func(q DynamicMakerRosterOriginalProofRequestV1) (DynamicMakerRosterOriginalProofReplyV1, error) {
 		calls++
-		if q.RosterSHA256 != shaBytes(roster) || q.PlanReaderSHA256 != shaBytes(data) || len(q.Plans) != 1 || !bytes.Equal(q.Plans[0].Plan, praw) {
+		if q.RosterSHA256 != shaBytes(roster) || q.PlanReaderSHA256 != shaBytes(data) || !bytes.Equal(q.PlanReader, data) || !bytes.Equal(q.Checkpoint, cpr) || !bytes.Equal(q.CheckpointSignature, ad.CheckpointSignature) || len(q.Plans) != 1 || !bytes.Equal(q.Plans[0].Plan, praw) {
 			t.Fatal("unbound original proof request")
 		}
 		return DynamicMakerRosterOriginalProofReplyV1{}, nil // actual missing independent originals
-	}), bindings: []DynamicMakerRosterTransportBindingV1{{bs, head, request.Entries, disc, signer}}, roster: DynamicStockSignerPinV1{"roster", rosterKey.Public().(ed25519.PublicKey)}, worker: verifier}
+	}), bindings: []DynamicMakerRosterTransportBindingV1{{Scope: bs, Current: head, Expected: request.Entries, Discovery: disc, Signer: signer}}, roster: DynamicStockSignerPinV1{"roster", rosterKey.Public().(ed25519.PublicKey)}, worker: verifier}
 	if _, e := source.ObserveStockMakerRoster(context.Background(), request); e == nil || calls != 1 || sCalls != 1 {
 		t.Fatal("missing original source reached signer or promoted", e, calls, sCalls)
+	}
+	// The concrete third role uses the exact committed backend request.
+	// No raw roster, arbitrary plan ID/bytes, or token on the wire. A
+	// malformed/unsigned native response never reaches the roster signer.
+	oc := makeRole(55, "spiffe://fixture/original", "spiffe://fixture/original-server", "8443", "fixture-plans")
+	pin := w.BotMakerRosterOriginalProofPinV1{Roster: w.BotMakerRosterPinV1{Scope: bs, Current: head, CheckpointKey: cpKey.Public().(ed25519.PublicKey), RosterKey: rosterKey.Public().(ed25519.PublicKey), RosterSignerRef: "roster", Orders: request.Entries, OtherAuthorityRefs: []string{"worker-issuer"}, OtherAuthorityKeys: []ed25519.PublicKey{workerKey.Public().(ed25519.PublicKey)}}, PlanReaderApprovalRef: "fixture-plans", RecoveryReaderApprovalRef: "fixture-original-read"}
+	orig, e := NewNativeStockMakerRosterOriginalClientV1(NativeStockMakerRosterOriginalClientConfigV1{oc, pin})
+	if e != nil || !uniqueMakerRoleV1(orig.role, disc.role) || !uniqueMakerRoleV1(orig.role, signer.role) {
+		t.Fatal("distinct fixed original role", e)
+	}
+	defer orig.Close()
+	wrong := pin
+	wrong.Roster.OtherAuthorityKeys = []ed25519.PublicKey{cpKey.Public().(ed25519.PublicKey)}
+	if _, e := NewNativeStockMakerRosterOriginalClientV1(NativeStockMakerRosterOriginalClientConfigV1{oc, wrong}); e == nil {
+		t.Fatal("checkpoint key alias")
+	}
+	oCalls := 0
+	expectedBody := raw(w.BotMakerRosterOriginalProofRequestV1{Scope: bs, PlanReaderApprovalRef: "fixture-plans", RecoveryReaderApprovalRef: "fixture-original-read", RosterReaderSHA256: shaBytes(roster), PlanReaderSHA256: shaBytes(data), Checkpoint: cpr, CheckpointSignature: ad.CheckpointSignature})
+	oReply := raw(w.BotMakerRosterOriginalProofReplyV1{RosterReaderSHA256: shaBytes(roster), PlanReaderSHA256: shaBytes(data), ReadExpiresUnix: expiry, Checkpoint: cpr, CheckpointSignature: ad.CheckpointSignature})
+	orig.role.http = &http.Client{Transport: stockPrestateRoundTripV1(func(req *http.Request) (*http.Response, error) {
+		oCalls++
+		body, _ := io.ReadAll(req.Body)
+		if req.URL.String() != oc.Origin+w.BotMakerRosterOriginalProofPathV1 || req.GetBody != nil || len(req.Header) != 1 || !bytes.Equal(body, expectedBody) {
+			t.Fatal("unrelated original operation or raw credential")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(oReply)), ContentLength: int64(len(oReply)), Request: req}, nil
+	})}
+	source.originals = nil
+	source.bindings[0].Original = orig
+	if _, e := source.ObserveStockMakerRoster(context.Background(), request); e == nil || oCalls != 1 || sCalls != 1 {
+		t.Fatal("incomplete exact original proof reached roster signer", e, oCalls, sCalls)
+	}
+	parsed, e := w.DecodeBotMakerRosterPlanBytesV1(data, roster, bs, "fixture-plans", now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	badOriginal := DynamicMakerRosterOriginalProofRequestV1{Request: request, Scope: bs, PlanReaderApprovalRef: "fixture-plans", RosterSHA256: shaBytes(roster), PlanReaderSHA256: shaBytes(data), Roster: roster, PlanReader: data, Checkpoint: cpr, CheckpointSignature: bytes.Clone(ad.CheckpointSignature), Plans: parsed.Plans, ExpiresUnix: expiry}
+	badOriginal.CheckpointSignature[0] ^= 1
+	if _, e := orig.observe(context.Background(), badOriginal); e == nil || oCalls != 1 {
+		t.Fatal("unverified current checkpoint reached original service")
 	}
 }

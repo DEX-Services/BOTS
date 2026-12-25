@@ -109,7 +109,7 @@ func (c *NativeStockRootCoverageClientV1) matchesStock(stock *ProtectedDynamicSt
 	if source, ok := stock.makerRoster.(*protectedNativeMakerRosterSourceV1); ok {
 		rootRole := &nativeMakerRosterRoleV1{clientURI: c.readerURI, clientCert: c.readerCertSHA, clientSPKI: c.readerSPKI, serverURI: c.serverURI, serverCert: c.serverCertSHA, serverSPKI: c.serverSPKI}
 		for _, b := range source.bindings {
-			if !uniqueMakerRoleV1(rootRole, b.Discovery.role) || !uniqueMakerRoleV1(rootRole, b.Signer.role) {
+			if !uniqueMakerRoleV1(rootRole, b.Discovery.role) || !uniqueMakerRoleV1(rootRole, b.Signer.role) || (b.Original != nil && !uniqueMakerRoleV1(rootRole, b.Original.role)) {
 				return false
 			}
 		}
