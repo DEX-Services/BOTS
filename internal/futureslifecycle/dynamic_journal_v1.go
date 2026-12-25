@@ -35,7 +35,7 @@ type DynamicWorkerTransitionV1 struct {
 
 func ApplyDynamicWorkerTransitionV1(b *models.Bot, j DynamicStrategyJournalV1, scope DynamicStoreScopeV1, t DynamicWorkerTransitionV1, now time.Time) (DynamicStrategyJournalV1, error) {
 	var z DynamicStrategyJournalV1
-	if j.Validate(b) != nil || !scope.MatchesRoot(j) {
+	if j.Validate(b) != nil || j.TerminalClosure != nil || !scope.MatchesRoot(j) {
 		return z, ErrConflict
 	}
 	n := j
@@ -89,7 +89,7 @@ func ApplyDynamicWorkerTransitionV1(b *models.Bot, j DynamicStrategyJournalV1, s
 func dynamicChildTransitionV1(b *models.Bot, j DynamicStrategyJournalV1, scope DynamicStoreScopeV1, plan string, revision int64, now time.Time, fn func(ModeJournalV3) (ModeJournalV3, error)) (DynamicStrategyJournalV1, ModeJournalV3, error) {
 	var z DynamicStrategyJournalV1
 	var empty ModeJournalV3
-	if j.Validate(b) != nil || !scope.MatchesWorker(j) {
+	if j.Validate(b) != nil || j.TerminalClosure != nil || !scope.MatchesWorker(j) {
 		return z, empty, ErrConflict
 	}
 	r, _ := dynamicWorker(j)

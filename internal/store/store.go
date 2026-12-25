@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	f "github.com/dex/bots/internal/futureslifecycle"
 	"github.com/dex/bots/internal/models"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -234,12 +235,18 @@ func (s *Store) UpdateStatus(ctx context.Context, id string, status models.Statu
 // MarkFuturesHeld persists a non-running hold without modifying strategy state,
 // order references, stats, timestamps of prior starts/stops or wallet data.
 // Bind the update to the exact loaded owner + market and refuse a changed row.
+const markFuturesHeldSQL = `UPDATE bots SET status='error', error=$4, updated_at=now()
+WHERE id=$1 AND user_id=$2 AND market=$3
+AND NOT COALESCE((state -> $5::text) ? 'terminalClosure', false)`
+
 func (s *Store) MarkFuturesHeld(ctx context.Context, bot *models.Bot) error {
 	if bot == nil || models.RequireNativeFuturesBotAuthority(bot.Market) == nil {
 		return fmt.Errorf("invalid Futures hold")
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE bots SET status='error', error=$4, updated_at=now()
-WHERE id=$1 AND user_id=$2 AND market=$3`, bot.ID, bot.UserID, string(bot.Market), models.ErrNativeFuturesBotRequired.Error())
+	// The predicate is on the actual current row, not bot's prior in-memory
+	// state. Even malformed terminalClosure evidence refuses a generic
+	// update; this never certifies it or changes an ordinary legacy hold.
+	tag, err := s.pool.Exec(ctx, markFuturesHeldSQL, bot.ID, bot.UserID, string(bot.Market), models.ErrNativeFuturesBotRequired.Error(), f.DynamicStateKeyV1)
 	if err != nil {
 		return err
 	}

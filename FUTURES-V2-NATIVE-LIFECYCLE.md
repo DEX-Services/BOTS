@@ -367,8 +367,26 @@ the same current source/Book head and local revision. A separately
 verified worker TERMINAL permit binds that exact positive aggregate.
 These are current-release evidence components, not an assertion that
 older-release, legacy or otherwise independent obligations are absent.
-The separately authoritative prior-scope inventory and actual worker
-fencing are not provisioned; no dynamic STOPPED or deletion follows.
+The explicitly configured optional terminal runner has a separate
+prior-scope and physical-worker proof contract and a final owner-row
+serializable CAS. The prior inventory authority must supply actual
+complete all-other-native-Futures and all-legacy-Futures source reads
+with exact original/disposition evidence and no unresolved orders,
+grants or mutations; retained financial obligations stay in approved
+custody. Fresh inception additionally requires an independently pinned
+birth receipt, not local empty state. The separate physical fence
+authority must attest the complete worker registry, all prior workers
+actually terminated/effect-fenced and the current dispatch generation
+stopped/effect-fenced (its control-only final CAS may finish). Both
+signatures bind the exact root, owner, revision, current native proof,
+worker terminal proof and fresh horizon. Only that opaque complete
+transition may persist historical STOPPED evidence. The ordinary
+constructor remains held, terminal roots cannot reopen or mutate, and
+deletion is still prohibited. Actual authoritative prior inventory,
+registry/fence, role keys and providers are not implemented/provisioned
+by this code. A root with no locally initiated native effect also
+remains held until a positive exhaustive native zero-effect contract
+exists; no local-empty absence inference.
 The source is executable with a genuinely admitted provider, not an
 approval issuer or a fallback to legacy Grid/DCA/TWAP/Market Maker.
 No new live role/key, DB/DDL, real worker, market query/order, funds,

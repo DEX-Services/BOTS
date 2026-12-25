@@ -41,6 +41,7 @@ type ProtectedDynamicRunnerV1 struct {
 	provider       *ProtectedDynamicStockProviderV1
 	workerVerifier WorkerPermitVerifierV1
 	marketVerifier StrategyMarketVerifierV1
+	terminal       *ProtectedDynamicTerminalClosureV1
 	mu             sync.Mutex
 	active         bool
 }
@@ -68,6 +69,21 @@ func NewProtectedDynamicRunnerV1(native *NativeBotCoordinatorV3, p DynamicProtec
 		return nil, ErrConflict
 	}
 	return &ProtectedDynamicRunnerV1{native: native, store: store, provider: protected, workerVerifier: v, marketVerifier: m}, nil
+}
+
+// Separate explicit configuration for the complete terminal path. The
+// old constructor remains held-only; an unmounted/missing independently
+// admitted inventory/fence source is not substituted by a local callback.
+func NewProtectedDynamicRunnerWithTerminalV1(native *NativeBotCoordinatorV3, p DynamicProtectedProviderV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1, terminal *ProtectedDynamicTerminalClosureV1) (*ProtectedDynamicRunnerV1, error) {
+	a, e := NewProtectedDynamicRunnerV1(native, p, v, m)
+	if e != nil {
+		return nil, e
+	}
+	if terminal == nil || terminal.root == nil || terminal.root.stock != a.provider || nilWorkerDependency(terminal.source) || nilWorkerDependency(terminal.store) {
+		return nil, ErrConflict
+	}
+	a.terminal = terminal
+	return a, nil
 }
 func (a *ProtectedDynamicRunnerV1) permit(j DynamicStrategyJournalV1, in WorkerPermitInputV1, phase string) (workerPermitSnapshotV1, error) {
 	helper := ProtectedStrategySupervisorV1{native: a.native, verifier: a.workerVerifier}
@@ -100,7 +116,7 @@ func (a *ProtectedDynamicRunnerV1) hold(ctx context.Context) {
 		return
 	}
 	r, ok := dynamicWorker(j)
-	if !ok || r.HeldSHA256 != "" {
+	if !ok || r.HeldSHA256 != "" || j.TerminalClosure != nil {
 		return
 	}
 	_, _ = a.store.WorkerDynamicV1(cc, j.Revision, DynamicWorkerTransitionV1{phase: "HOLD", holdRun: r})
@@ -366,7 +382,7 @@ func (a *ProtectedDynamicRunnerV1) Run(ctx context.Context, claim WorkerPermitIn
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); a.active = false; a.mu.Unlock() }()
 	j, e := a.store.ReadDynamicV1(ctx)
-	if e != nil || !a.store.DynamicScopeV1().MatchesRoot(j) || j.SpecSHA != a.native.cfg.SpecSHA256 ||
+	if e != nil || j.TerminalClosure != nil || !a.store.DynamicScopeV1().MatchesRoot(j) || j.SpecSHA != a.native.cfg.SpecSHA256 ||
 		j.Symbol != a.native.cfg.Symbol || j.ReleaseRef != a.native.cfg.ReleaseRef || j.ReleaseEpoch != a.native.cfg.ReleaseEpoch {
 		return ErrConflict
 	}
@@ -586,9 +602,19 @@ func (a *ProtectedDynamicRunnerV1) drain(ctx context.Context) error {
 			}
 		}
 	}
-	// No independently admitted whole-dynamic terminal aggregate plus
-	// terminal worker authority is mounted yet.
-	// All confirmed CANCELs remain durable, all lots remain intact, and no
-	// STOPPED/deletion assertion is made as a result of this drain attempt.
-	return ErrUnknown
+	// Exact optional source-only terminal path. Default configuration
+	// remains held; all confirmed CANCELs/lots remain durable regardless.
+	if a.terminal == nil {
+		return ErrUnknown
+	}
+	j, r, e = a.read(dc)
+	if e != nil {
+		return e
+	}
+	m, e := a.market(dc, j, r)
+	if e != nil {
+		return e
+	}
+	_, e = a.terminal.Complete(dc, j, r, m)
+	return e
 }

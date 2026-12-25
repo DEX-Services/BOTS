@@ -234,8 +234,8 @@ func (a *ProtectedDynamicRootTerminalV1) observe(ctx context.Context, j DynamicS
 }
 
 type verifiedDynamicWorkerTerminalV1 struct {
-	root, proofSHA       string
-	revision, expiryUnix int64
+	root, proofSHA, rootProofSHA string
+	revision, expiryUnix         int64
 }
 
 func (a *ProtectedDynamicRootTerminalV1) verifyWorkerTerminal(j DynamicStrategyJournalV1, v verifiedCurrentDynamicRootTerminalV1, in WorkerPermitInputV1, now time.Time) (verifiedDynamicWorkerTerminalV1, error) {
@@ -252,7 +252,7 @@ func (a *ProtectedDynamicRootTerminalV1) verifyWorkerTerminal(j DynamicStrategyJ
 	if e != nil || !rootTerminalWorkerHeadV1(p.p, v.current, r) || p.p.EvidenceSHA256 != v.proofSHA {
 		return z, ErrConflict
 	}
-	return verifiedDynamicWorkerTerminalV1{j.ID, digest([]any{"bitdx-current-root-worker-terminal-v1", v.proofSHA, permitEvidenceV1(p)}), j.Revision, min(v.expiryUnix, p.p.ExpiresUnix)}, nil
+	return verifiedDynamicWorkerTerminalV1{j.ID, digest([]any{"bitdx-current-root-worker-terminal-v1", v.proofSHA, permitEvidenceV1(p)}), v.proofSHA, j.Revision, min(v.expiryUnix, p.p.ExpiresUnix)}, nil
 }
 
 // Independently request only the already defined TERMINAL worker permit

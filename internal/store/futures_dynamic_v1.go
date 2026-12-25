@@ -24,7 +24,7 @@ FROM bots WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, owner).Scan(&b.ID, &b.User
 		return nil, nil, e
 	}
 	b.Market, b.Status = models.Market(market), models.Status(status)
-	if b.Market != models.Futures || (b.Status != models.StatusError && b.Status != models.StatusDraft) || len(config) > 65536 || len(state) > 8<<20 || json.Unmarshal(config, &b.Config) != nil || b.Config == nil {
+	if b.Market != models.Futures || (b.Status != models.StatusError && b.Status != models.StatusDraft && b.Status != models.StatusStopped) || len(config) > 65536 || len(state) > 8<<20 || json.Unmarshal(config, &b.Config) != nil || b.Config == nil {
 		return nil, nil, f.ErrConflict
 	}
 	var data map[string]json.RawMessage
@@ -38,19 +38,19 @@ FROM bots WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, owner).Scan(&b.ID, &b.User
 		return b, nil, nil
 	}
 	raw, ok := data[f.DynamicStateKeyV1]
-	if !ok || len(data) != 1 || b.Status != models.StatusError {
+	if !ok || len(data) != 1 || (b.Status != models.StatusError && b.Status != models.StatusStopped) {
 		return nil, nil, f.ErrConflict
 	}
 	var j f.DynamicStrategyJournalV1
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&j) != nil || dec.Decode(new(any)) != io.EOF || j.Validate(b) != nil {
+	if dec.Decode(&j) != nil || dec.Decode(new(any)) != io.EOF || j.Validate(b) != nil || (b.Status == models.StatusStopped) != (j.TerminalClosure != nil) {
 		return nil, nil, f.ErrConflict
 	}
 	return b, &j, nil
 }
 func writeDynamicV1(ctx context.Context, tx pgx.Tx, b *models.Bot, j f.DynamicStrategyJournalV1) error {
-	if j.Validate(b) != nil {
+	if j.Validate(b) != nil || j.TerminalClosure != nil || b.Status == models.StatusStopped {
 		return f.ErrConflict
 	}
 	raw, e := json.Marshal(map[string]any{f.DynamicStateKeyV1: j})
@@ -143,6 +143,9 @@ func (s *DynamicNativeAdapterV1) rootV1(ctx context.Context, fn func(*models.Bot
 		return z, f.ErrConflict
 	}
 	if next.Revision != j.Revision {
+		if j.TerminalClosure != nil {
+			return z, f.ErrConflict
+		}
 		if e = writeDynamicV1(ctx, tx, b, next); e != nil {
 			return z, e
 		}
@@ -219,3 +222,49 @@ func (s *DynamicNativeAdapterV1) RecordFuturesNativeConsumptionV1(ctx context.Co
 }
 
 var _ f.DynamicStrategyStoreV1 = (*DynamicNativeAdapterV1)(nil)
+
+// The sole positive dynamic terminal status writer. The transition is
+// opaque outside the protected lifecycle package; complete evidence
+// and expiry are rechecked under the exact locked owner row. No order,
+// wallet, position, history or worker record is removed.
+func (s *DynamicNativeAdapterV1) CompleteDynamicTerminalV1(ctx context.Context, revision int64, t f.DynamicTerminalClosureTransitionV1) (f.DynamicStrategyJournalV1, error) {
+	var z f.DynamicStrategyJournalV1
+	if ctx == nil || ctx.Err() != nil || s == nil || s.store == nil || !s.scope.Valid() {
+		return z, f.ErrConflict
+	}
+	tx, e := s.store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if e != nil {
+		return z, e
+	}
+	defer tx.Rollback(ctx)
+	b, j, e := readDynamicV1(ctx, tx, s.scope.BotID, s.scope.Owner)
+	if e != nil {
+		return z, e
+	}
+	if j == nil || j.Revision != revision || b.Status != models.StatusError || !s.scope.MatchesWorker(*j) || j.TerminalClosure != nil {
+		return z, f.ErrConflict
+	}
+	next, e := f.ApplyDynamicTerminalClosureV1(b, *j, s.scope, t, time.Now().UTC())
+	if e != nil || next.TerminalClosure == nil || next.Revision != revision+1 {
+		return z, f.ErrConflict
+	}
+	raw, e := json.Marshal(map[string]any{f.DynamicStateKeyV1: next})
+	if e != nil || len(raw) > 8<<20 || ctx.Err() != nil || next.TerminalClosure.ExpiresUnix <= time.Now().Unix() {
+		return z, f.ErrUnknown
+	}
+	res, e := tx.Exec(ctx, `UPDATE bots SET state=$4,status='stopped',error='',updated_at=now(),stopped_at=now()
+ WHERE id=$1 AND user_id=$2 AND market='FUTURES' AND status=$3 AND clock_timestamp()<to_timestamp($5)`,
+		b.ID, b.UserID, string(b.Status), raw, next.TerminalClosure.ExpiresUnix)
+	if e != nil {
+		return z, e
+	}
+	if res.RowsAffected() != 1 || ctx.Err() != nil || next.TerminalClosure.ExpiresUnix <= time.Now().Unix() {
+		return z, f.ErrUnknown
+	}
+	if tx.Commit(ctx) != nil {
+		return z, f.ErrUnknown
+	}
+	return next, nil
+}
+
+var _ f.DynamicTerminalClosureStoreV1 = (*DynamicNativeAdapterV1)(nil)

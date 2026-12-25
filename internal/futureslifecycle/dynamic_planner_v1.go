@@ -372,19 +372,20 @@ type DynamicCycleV1 struct {
 	ActualFilledRaw   int64         `json:"actualFilledRaw,omitempty"`
 }
 type DynamicStrategyJournalV1 struct {
-	Version      int                     `json:"version"`
-	ID           string                  `json:"id"`
-	BotID        string                  `json:"botId"`
-	Owner        string                  `json:"owner"`
-	Symbol       string                  `json:"symbol"`
-	SpecSHA      string                  `json:"specSha"`
-	ReleaseRef   string                  `json:"releaseRef"`
-	ReleaseEpoch int64                   `json:"releaseEpoch"`
-	Config       DynamicStrategyConfigV1 `json:"config"`
-	AnchorMillis int64                   `json:"anchorMillis,omitempty"`
-	Revision     int64                   `json:"revision"`
-	WorkerRuns   []ModeWorkerRunV1       `json:"workerRuns,omitempty"`
-	Cycles       []DynamicCycleV1        `json:"cycles"`
+	Version         int                             `json:"version"`
+	ID              string                          `json:"id"`
+	BotID           string                          `json:"botId"`
+	Owner           string                          `json:"owner"`
+	Symbol          string                          `json:"symbol"`
+	SpecSHA         string                          `json:"specSha"`
+	ReleaseRef      string                          `json:"releaseRef"`
+	ReleaseEpoch    int64                           `json:"releaseEpoch"`
+	Config          DynamicStrategyConfigV1         `json:"config"`
+	AnchorMillis    int64                           `json:"anchorMillis,omitempty"`
+	Revision        int64                           `json:"revision"`
+	WorkerRuns      []ModeWorkerRunV1               `json:"workerRuns,omitempty"`
+	Cycles          []DynamicCycleV1                `json:"cycles"`
+	TerminalClosure *DynamicTerminalClosureRecordV1 `json:"terminalClosure,omitempty"`
 }
 
 func dynamicIDV1(b *models.Bot, rel string, ep int64) string {
@@ -438,10 +439,16 @@ func (j DynamicStrategyJournalV1) Validate(b *models.Bot) error {
 	if !ok {
 		return ErrConflict
 	}
-	// Dynamic planner does not assert RUNNING/STOPPED or convert a fixed
-	// worker. Actual native effects and original history stay separate.
-	for _, r := range j.WorkerRuns {
-		if r.ReadySHA256 != "" || r.TerminalSHA256 != "" {
+	// A positive terminal marker is only compatible with the exact final
+	// independent closure record. Dynamic READY remains unsupported.
+	for i, r := range j.WorkerRuns {
+		if r.ReadySHA256 != "" || (r.TerminalSHA256 != "" && (i != len(j.WorkerRuns)-1 || j.TerminalClosure == nil || !j.TerminalClosure.valid() || j.TerminalClosure.BeforeRevision != j.Revision-1 || r.TerminalSHA256 != closureDigestV1(j.ID, *j.TerminalClosure))) {
+			return ErrConflict
+		}
+	}
+	if j.TerminalClosure != nil {
+		r, ok := dynamicWorker(j)
+		if !ok || r.TerminalSHA256 == "" || r.HeldSHA256 != "" || !validDigest(r.DrainSHA256) || !dynamicStopIntent(j) {
 			return ErrConflict
 		}
 	}
