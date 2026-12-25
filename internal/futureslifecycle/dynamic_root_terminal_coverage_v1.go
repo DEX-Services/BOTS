@@ -38,6 +38,7 @@ type ProtectedDynamicRootTerminalV1 struct {
 	stock  *ProtectedDynamicStockProviderV1
 	source DynamicStockRootTerminalSourceV1
 	pin    DynamicStockSignerPinV1
+	client *NativeStockRootCoverageClientV1
 }
 
 func NewProtectedDynamicRootTerminalV1(stock *ProtectedDynamicStockProviderV1, source DynamicStockRootTerminalSourceV1, pin DynamicStockSignerPinV1) (*ProtectedDynamicRootTerminalV1, error) {
@@ -49,7 +50,22 @@ func NewProtectedDynamicRootTerminalV1(stock *ProtectedDynamicStockProviderV1, s
 	if !ok || p.Ref == stock.rosterPin.Ref || bytes.Equal(p.Key, stock.rosterPin.Key) {
 		return nil, ErrConflict
 	}
-	return &ProtectedDynamicRootTerminalV1{stock, source, p}, nil
+	return &ProtectedDynamicRootTerminalV1{stock: stock, source: source, pin: p}, nil
+}
+
+// Prefer the fixed concrete transport when separately provisioned. The
+// exact existing maker-roster and worker READBACK providers supply only
+// the independently verified positive batches and root read admission.
+func NewProtectedDynamicRootTerminalTransportV1(stock *ProtectedDynamicStockProviderV1, client *NativeStockRootCoverageClientV1, pin DynamicStockSignerPinV1) (*ProtectedDynamicRootTerminalV1, error) {
+	if stock == nil || stock.native == nil || !stock.native.cfg.Enabled || stock.store == nil || nilWorkerDependency(stock.makerRoster) {
+		return nil, ErrConflict
+	}
+	m := StrategyMarketVerifierV1{ref: stock.rosterMarket.Ref, key: stock.rosterMarket.Key}
+	p, ok := dynamicMakerRosterSignerPinV1(stock.native.cfg, stock.pins, stock.rosterWorker, m, pin)
+	if !ok || p.Ref == stock.rosterPin.Ref || bytes.Equal(p.Key, stock.rosterPin.Key) || !client.matchesStock(stock, p) {
+		return nil, ErrConflict
+	}
+	return &ProtectedDynamicRootTerminalV1{stock: stock, pin: p, client: client}, nil
 }
 
 // The complete roster is derived exclusively from the durable root, never
@@ -218,7 +234,14 @@ func (a *ProtectedDynamicRootTerminalV1) observe(ctx context.Context, j DynamicS
 	}
 	bounded, cancel := context.WithDeadline(ctx, time.Unix(q.Batches[0].ExpiresUnix, 0))
 	defer cancel()
-	reply, e := a.source.ObserveStockRootTerminal(bounded, cloneDynamicRootRequestV1(q))
+	var reply DynamicStockRootTerminalReplyV1
+	if a.client != nil {
+		reply, e = a.observeRootCoverageTransportV1(bounded, latest, r, m, q, local)
+	} else if !nilWorkerDependency(a.source) {
+		reply, e = a.source.ObserveStockRootTerminal(bounded, cloneDynamicRootRequestV1(q))
+	} else {
+		return z, ErrConflict
+	}
 	if e != nil || bounded.Err() != nil {
 		return z, ErrUnknown
 	}

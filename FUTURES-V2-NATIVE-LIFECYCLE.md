@@ -387,6 +387,25 @@ registry/fence, role keys and providers are not implemented/provisioned
 by this code. A root with no locally initiated native effect also
 remains held until a positive exhaustive native zero-effect contract
 exists; no local-empty absence inference.
+The explicit fixed root transport constructor uses the byte-identical
+committed native root signer-only wire. Each independently signed
+maker-roster batch is bounded, owned, locally verified and reconciled
+against the complete stop journal, with exact same current head.
+The existing worker READBACK role must independently admit the pinned
+root approval before the one private mTLS root signer POST. Only
+scope and ordered signed batches reach that endpoint, never a raw
+writer lease/token or caller Reader. The response again requires the
+full independent native root verification and unchanged owner revision.
+No actual root signer, batch/worker authority or role was mounted.
+
+The two-order Grid stop/replacement synthetic regression verifies the
+local stop-first refusal and claim-first uncertain response hold: no
+resend, unsigned consumption/recovery, fabricated terminal roster, or
+mutation of the earlier local receipt lineage. A later isolated native
+test must verify the real replacement-first lost-ACK original receipt,
+one-use reconciliation, original fills preserved, and only exact
+canceled residual custody released once. Neither a stale snapshot nor
+a worker terminal permit alone is that native proof.
 The source is executable with a genuinely admitted provider, not an
 approval issuer or a fallback to legacy Grid/DCA/TWAP/Market Maker.
 No new live role/key, DB/DDL, real worker, market query/order, funds,
