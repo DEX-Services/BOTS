@@ -313,8 +313,14 @@ checkpoint and bot-opening signatures over that exact plan before
 returning an existing one-use dispatch task. The durable slot, worker
 generation, revision, lease digest and original economic expiry are
 rechecked before and after preparation and final approval. The raw
-writer lease is requested separately only for direct execution and
-never passed to either approval source. A generic opening callback
+writer lease is requested separately for the exact dedicated current
+prestate read and direct execution, and never passed to either
+approval source. After final independent signatures, two fresh native
+current reads must agree byte-for-byte, verify the same signed current
+source/Book, and reproduce the same canonical proposal before any
+dispatch task is returned. The stock reader uses the agreed dedicated
+private IPv4 mTLS endpoint and independent reader URI/certificate,
+not an original-outcome reader or generic user route. A generic opening callback
 cannot substitute for this adapter.
 Every first opening claim and send must occur before its immutable
 market/terminal expiry; a stale unsent slot holds rather than being

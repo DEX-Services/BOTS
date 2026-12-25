@@ -40,8 +40,8 @@ type DynamicStockPlanApprovalSourceV1 interface {
 	ApproveStockOpening(context.Context, DynamicStockFinalRequestV1) (DynamicStockFinalReplyV1, error)
 }
 
-// Only the actual direct writer receives the raw lease. No token is sent
-// to either the separate preparation or final-approval source.
+// Only the exact dedicated native prestate reader and direct writer
+// receive the raw lease. Neither approval source receives the token.
 type DynamicStockWriterLeaseSourceV1 interface {
 	StockWriterLease(context.Context, DynamicStockPreparationRequestV1) (string, error)
 }
@@ -73,6 +73,7 @@ type ProtectedDynamicStockProviderV1 struct {
 	store                      DynamicStrategyStoreV1
 	approvals                  DynamicStockPlanApprovalSourceV1
 	leases                     DynamicStockWriterLeaseSourceV1
+	prestate                   *NativeStockDynamicPrestateClientV1
 	pins                       DynamicStockPreparationPinsV1
 	workerRef, marketRef       string
 	workerKeySHA, marketKeySHA string
@@ -121,8 +122,8 @@ func stockPreparationPinsV1(c NativeBotV3Config, p DynamicStockPreparationPinsV1
 	}
 	return out, true
 }
-func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
-	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || nilWorkerDependency(approvals) || nilWorkerDependency(leases) {
+func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCancel DynamicProtectedReadCancelSourceV1, approvals DynamicStockPlanApprovalSourceV1, leases DynamicStockWriterLeaseSourceV1, prestate *NativeStockDynamicPrestateClientV1, pins DynamicStockPreparationPinsV1, v WorkerPermitVerifierV1, m StrategyMarketVerifierV1) (*ProtectedDynamicStockProviderV1, error) {
+	if native == nil || !native.cfg.Enabled || nilWorkerDependency(readCancel) || nilWorkerDependency(approvals) || nilWorkerDependency(leases) || !prestate.matchesNative(native) {
 		return nil, ErrConflict
 	}
 	store, ok := native.store.(DynamicStrategyStoreV1)
@@ -137,7 +138,7 @@ func NewProtectedDynamicStockProviderV1(native *NativeBotCoordinatorV3, readCanc
 	if !ok {
 		return nil, ErrConflict
 	}
-	return &ProtectedDynamicStockProviderV1{readCancel, native, store, approvals, leases, p, v.signerRef, m.ref, shaBytes(v.key), shaBytes(m.key)}, nil
+	return &ProtectedDynamicStockProviderV1{readCancel, native, store, approvals, leases, prestate, p, v.signerRef, m.ref, shaBytes(v.key), shaBytes(m.key)}, nil
 }
 
 // Use the exact currently persisted child and current durable worker
@@ -203,6 +204,8 @@ type stockPreparedSnapshotV1 struct {
 	grant, grantSignature                 []byte
 	grantSHA, signatureSHA                string
 	expiry                                int64
+	prestatePin                           w.NativePlanPrestatePinV1
+	expectedGrantRef, expectedIntentSHA   string
 }
 
 func verifyStockPreparedSlotV1(c NativeBotV3Config, p DynamicStockSignerPinV1, req DynamicStockPreparationRequestV1, in DynamicStockPreparationReplyV1, now int64) (stockPreparedSnapshotV1, error) {
@@ -246,7 +249,19 @@ func verifyStockPreparedSlotV1(c NativeBotV3Config, p DynamicStockSignerPinV1, r
 		prepared.Core.ExpiresUnix > req.NotAfterUnix || prepared.Core.ExpiresUnix <= now {
 		return z, ErrConflict
 	}
-	return stockPreparedSnapshotV1{bytes.Clone(prepared.Raw), in.Checkpoint, in.CheckpointSignature, in.Grant, in.GrantSignature, shaBytes(in.Grant), shaBytes(in.GrantSignature), prepared.Core.ExpiresUnix}, nil
+	return stockPreparedSnapshotV1{bytes.Clone(prepared.Raw), in.Checkpoint, in.CheckpointSignature, in.Grant, in.GrantSignature, shaBytes(in.Grant), shaBytes(in.GrantSignature), prepared.Core.ExpiresUnix, h, in.ExpectedGrantRef, in.ExpectedIntentSHA256}, nil
+}
+
+// Repeat deterministic plan verification against actual fresh native
+// current bytes, after all final detached signatures. No new approval,
+// no previous outcome, and no stale historical Book can replace them.
+func verifyFreshStockPreparedV1(c NativeBotV3Config, pin DynamicStockSignerPinV1, req DynamicStockPreparationRequestV1, prepared stockPreparedSnapshotV1, reader []byte, now int64) bool {
+	in := DynamicStockPreparationReplyV1{
+		PrestatePin: prepared.prestatePin, Reader: reader, Checkpoint: prepared.checkpoint, CheckpointSignature: prepared.checkpointSignature,
+		ExpectedGrantRef: prepared.expectedGrantRef, ExpectedIntentSHA256: prepared.expectedIntentSHA, Grant: prepared.grant, GrantSignature: prepared.grantSignature, Proposal: prepared.plan,
+	}
+	current, e := verifyStockPreparedSlotV1(c, pin, req, in, now)
+	return e == nil && bytes.Equal(current.plan, prepared.plan) && current.grantSHA == prepared.grantSHA && current.signatureSHA == prepared.signatureSHA && current.expiry == prepared.expiry
 }
 func verifyStockFinalProofV1(c NativeBotV3Config, p DynamicStockPreparationPinsV1, req DynamicStockPreparationRequestV1, prepared stockPreparedSnapshotV1, in DynamicStockFinalReplyV1, now int64) (NativeDispatchV3, error) {
 	var z NativeDispatchV3
@@ -306,6 +321,9 @@ func (a *ProtectedDynamicStockProviderV1) Opening(ctx context.Context, s Dynamic
 	if e != nil {
 		return z, e
 	}
+	if !a.prestate.matchesNative(a.native) || a.prestate.writer != req.WriterID {
+		return z, ErrConflict
+	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(req.NotAfterUnix, 0))
 	defer cancel()
 	in, e := a.approvals.PrepareStockOpening(ctx, req)
@@ -339,6 +357,21 @@ func (a *ProtectedDynamicStockProviderV1) Opening(ctx context.Context, s Dynamic
 	lease, e := a.leases.StockWriterLease(ctx, req)
 	if e != nil || ctx.Err() != nil || len(lease) < 1 || len(lease) > 4096 || strings.IndexFunc(lease, func(r rune) bool { return r < 33 || r > 126 }) >= 0 ||
 		shaBytes([]byte(lease)) != req.WriterLeaseSHA256 {
+		return z, ErrUnknown
+	}
+	// B's approved stock first-dispatch gate performs two fresh exact
+	// current reads after final independent signatures. Only the dedicated
+	// native reader gets the lease; no approval request is repeated.
+	first, e := a.prestate.ReadStockNativePrestate(ctx, req, lease)
+	if e != nil || ctx.Err() != nil || !verifyFreshStockPreparedV1(a.native.cfg, a.pins.Preparation, req, prepared, first, time.Now().Unix()) {
+		return z, ErrUnknown
+	}
+	if latest, e := a.readSlot(ctx, s); e != nil || latest != req {
+		return z, ErrUnknown
+	}
+	second, e := a.prestate.ReadStockNativePrestate(ctx, req, lease)
+	if e != nil || ctx.Err() != nil || !bytes.Equal(first, second) ||
+		!verifyFreshStockPreparedV1(a.native.cfg, a.pins.Preparation, req, prepared, second, time.Now().Unix()) {
 		return z, ErrUnknown
 	}
 	if latest, e := a.readSlot(ctx, s); e != nil || latest != req || ctx.Err() != nil || d.expires <= time.Now().Unix() || !a.native.checkPre(d, time.Now().Unix()) {

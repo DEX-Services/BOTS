@@ -116,6 +116,13 @@ func TestDynamicStockPreparationBoundProofsV1(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if !verifyFreshStockPreparedV1(cfg, pins.Preparation, req, snap, reader, 106) {
+		t.Fatal("same actual-style current snapshot does not rederive plan")
+	}
+	if verifyFreshStockPreparedV1(cfg, pins.Preparation, req, snap, append(bytes.Clone(reader), 'x'), 106) ||
+		verifyFreshStockPreparedV1(cfg, pins.Preparation, req, snap, reader, 120) {
+		t.Fatal("changed or expired fresh native prestate")
+	}
 	badPrep := prep
 	badPrep.Proposal = append(bytes.Clone(prep.Proposal), ' ')
 	if _, e = verifyStockPreparedSlotV1(cfg, pins.Preparation, req, badPrep, 106); e == nil {

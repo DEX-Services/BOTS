@@ -55,7 +55,7 @@ func NewProtectedDynamicRunnerV1(native *NativeBotCoordinatorV3, p DynamicProtec
 	// independently verified final-approval adapter, not an arbitrary
 	// provider that can return an otherwise well-shaped dispatch.
 	protected, ok := p.(*ProtectedDynamicStockProviderV1)
-	if !ok || protected == nil || protected.native != native ||
+	if !ok || protected == nil || protected.native != native || !protected.prestate.matchesNative(native) ||
 		protected.workerRef != v.signerRef || protected.marketRef != m.ref ||
 		protected.workerKeySHA != shaBytes(v.key) || protected.marketKeySHA != shaBytes(m.key) {
 		return nil, ErrConflict
